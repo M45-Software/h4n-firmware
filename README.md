@@ -61,13 +61,16 @@ This runs from RAM. Power on normally next time to use the installed firmware. S
 | **On** | Stereo, 44.1 kHz, 16-bit | Two mics, average use | 212 mA | 8 h | 7.5 h | 13 h |
 | **Off** | 4 channels, 96 kHz, 24-bit | One mic, backlight on | 305 mA | 4.5 h | 5 h | 9 h |
 | **On** | Stereo, 44.1 kHz, 16-bit | One mic, P48 maximum | 314 mA | 4.5 h | 5 h | 9 h |
+| **Off** | 4 channels, 96 kHz, 24-bit | Two mics, backlight on | 342 mA | 4 h | 4.5 h | 8 h |
 | **On** | Stereo, 44.1 kHz, 16-bit | Two mics, P48 maximum | 502 mA | 2 h | 3 h | 5.5 h |
 
 We measured 305 mA with STAMINA off and 126 mA with STAMINA on and phantom power off. The other current figures are estimates.
 
+The average-use estimates assume comparable idle readings of 111 mA with phantom off, 123 mA with empty sockets and 160 mA with one mic. For four-channel recording, we added the same 37 mA per extra mic to the measured 305 mA.
+
 Our H4n shut down at about **1.65 V** across both AAs during the four-channel test with STAMINA off and about **1.4 V** during stereo recording with STAMINA on.
 
-Average use extrapolates from one mic, assuming comparable idle readings of 111 mA with phantom off, 123 mA with empty sockets and 160 mA with one mic. The maximum-load example assumes 10 mA per mic at 48 V and 85% conversion efficiency. The H4n's maximum output remains unverified.
+The maximum-load example assumes 10 mA per mic at 48 V and 85% conversion efficiency. The H4n's maximum output remains unverified.
 
 The alkaline estimates use [Duracell Coppertop AA discharge curves](https://datasheet.ersaelectronics.com/static/datasheets/duracell/duracell-aa.pdf#page=2) down to 0.8 V per cell (1.6 V total). That may overestimate four-channel runtime and excludes any STAMINA runtime below 1.6 V. We assume 4.8 Wh for two 2,000 mAh NiMH cells and 8.4 Wh for two disposable lithium AAs.
 
