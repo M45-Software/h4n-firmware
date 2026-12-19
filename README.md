@@ -6,7 +6,7 @@ For the **original Zoom H4n** with the TI C55x processor only. Do not install on
 | :---: | :---: | :---: |
 | ![Four recording meters](screenshots/recording.png) | ![Quality settings for stereo WavPack](screenshots/quality.png) | ![Checking the second of six takes](screenshots/verify.png) |
 
-## New in this release
+## Inputs and STAMINA
 
 - Press **MIC** or either round **INPUT** button to select the stereo source. Press **1 + 2** together to link or unlink the external gains. They start independent.
 - **Settings → Inputs** groups jack types, linked gain, **Clipping Flash** and phantom power. The default **Channel** setting flashes the affected input light three times. Choose **All LEDs** for a more visible warning or **Off** for LCD clip marks alone.
@@ -16,7 +16,7 @@ For the **original Zoom H4n** with the TI C55x processor only. Do not install on
 
 ## Choose a card for booting or flashing
 
-The H4n can load both `BOOT_DATA.BIN` and `SYSTEM.BIN` faster from a **smaller FAT32 card or partition**. An 8 GB SDHC card or a single 8 GB FAT32 partition on a larger SDHC card works well. A full 32 GB volume can leave the recorder on **Please Wait** much longer.
+The H4n loads firmware faster from a **smaller FAT32 card or partition** when booting from SD or flashing an update.
 
 Back up your recordings before formatting or repartitioning a card.
 
