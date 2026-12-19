@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+# kind name cell_width cell_height [characters [widths] | frame_count]
+# Cells run top to bottom. An underscore in the character list means space.
+font victoria 6 8 %+-./0123456789:>?ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz 5562655555555551455555555535555555555555555555555455355355555553555555
+font large 12 16 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!?
+font text 5 7 _%+-./0123456789:>ABCDEFGHIJKLMNOPRSTUVWXYZ
+font extra 5 7 ?Q!
+font scale 3 5 -0123456789
+icon record 7 8
+icon record_outline 7 8
+icon stop 7 8
+icon play 6 8
+icon pause 6 8
+icon battery 13 8
+icon plug 13 8
+icon back 9 8
+icon home 9 8
+icon stop_key 5 8
+icon wheel_key 13 7
+icon play_key 13 7
+icon checkmark 7 8
+icon bold_m 8 7
+icon bold_w 8 7
+icon hours 5 8
+icon minutes 5 8
+strip spinner 16 8 4
+strip scan 7 8 8
+# Three LCD pages per figure, ordered 0 through 9 then %.
+# Pairs store two adjacent columns per word. Width is still in pixels.
+pairs figures 14 8 33
+
+font clock 5 7 0
+font help 4 7 EIL 434
+font caption 5 5 +ABCDEFGIKLMNPRST 54444444144554445
+font small_extra 5 5 .OU:VXYHW 145155545
+font alert 3 5 _BEFGHILMORTUW
