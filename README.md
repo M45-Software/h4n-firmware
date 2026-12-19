@@ -41,7 +41,8 @@ This runs from RAM. Power on normally next time to use the installed firmware. S
 
 - Record stereo or four-channel WAV up to **96 kHz / 24-bit**. Four-channel mode writes one interleaved file per part. [Zoom's 4CH mode](https://zoomcorp.com/media/documents/H4n-manual.pdf#page=40) writes two stereo files.
 - Choose **WV Lossy** for smaller stereo recordings. Quality settings show MB per minute.
-- Browse numbered takes, inspect file details and name folders with the wheel. The supplied images also support experimental microphone spelling.
+- Browse numbered takes and view file details.
+- Use the wheel to name folders, or try experimental voice recognition by saying each letter and number aloud.
 - Seek with the wheel and play WAV at 0.5× to 2× with optional pitch preservation. WavPack plays at 1×.
 - Save standard SFV checksums, verify a take or folder, and measure card read and write speeds. The recorder checkpoints recordings every five seconds in normal mode and every 30 seconds in STAMINA. Power loss can still cost recent audio.
 - This firmware focuses on recording and playback. Zoom's MP3, MTR, effects and USB interface modes are unavailable.
@@ -50,18 +51,26 @@ This runs from RAM. Power on normally next time to use the installed firmware. S
 
 **Rough room-temperature estimates only. Your runtime could be very different.** These are calculations for two AA cells in series. We measured 126 mA while recording and use 3 V as the reference supply. We haven't timed a full discharge.
 
-| 48 V phantom load | Total at 3 V | Rechargeable NiMH | Disposable lithium¹ |
-| --- | ---: | ---: | ---: |
-| Off | 126 mA | 12.5 h | 22 h |
-| On, empty sockets | 138 mA | 11.5 h | 20.5 h |
-| One mic, average use | 175 mA | 9 h | 16 h |
-| Two mics, average use | 212 mA | 7.5 h | 13 h |
-| One mic, P48 maximum | 314 mA | 5 h | 9 h |
-| Two mics, P48 maximum | 502 mA | 3 h | 5.5 h |
+| 48 V phantom load | Total at 3 V | Alkaline AA | Rechargeable NiMH | Disposable lithium¹ |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 126 mA | 14 h | 12.5 h | 22 h |
+| On, empty sockets | 138 mA | 13 h | 11.5 h | 20.5 h |
+| One mic, average use | 175 mA | 10 h | 9 h | 16 h |
+| Two mics, average use | 212 mA | 8 h | 7.5 h | 13 h |
+| One mic, P48 maximum | 314 mA | 4.5 h | 5 h | 9 h |
+| Two mics, P48 maximum | 502 mA | 2 h | 3 h | 5.5 h |
 
 Average use extrapolates from one mic, assuming comparable idle readings of 111 mA with phantom off, 123 mA with empty sockets and 160 mA with one mic. The maximum-load example assumes 10 mA per mic at 48 V and 85% conversion efficiency. The H4n's maximum output remains unverified.
 
-¹ [Zoom specifies alkaline or NiMH cells](https://zoomcorp.com/media/documents/H4n-manual.pdf#page=19). We assume 4.8 Wh for two 2,000 mAh NiMH cells. Disposable lithium is an energy comparison only, assuming 8.4 Wh for two single-use lithium iron disulfide cells. Compatibility is unverified.
+In STAMINA, our H4n shut down at **about 1.4 V across both AAs** at idle and while recording. In normal mode, we observed about 1.4 V in one recording test and **about 1.65 V when recording four channels at 96 kHz and 24 bits**. Two earlier idle tests reached 1.7 V, once with the backlight flashing and once with it off. We didn't record the power mode for those tests.
+
+The alkaline estimates use [Duracell Coppertop AA discharge curves](https://datasheet.ersaelectronics.com/static/datasheets/duracell/duracell-aa.pdf#page=2) down to 0.8 V per cell (1.6 V total). They exclude any runtime below 1.6 V. We assume 4.8 Wh for two 2,000 mAh NiMH cells and 8.4 Wh for two disposable lithium AAs.
+
+¹ Disposable 1.5 V lithium AAs (Li-FeS₂) worked in our original H4n. [Zoom's manual](https://zoomcorp.com/media/documents/H4n-manual.pdf#page=19) lists alkaline and NiMH cells.
+
+## Four-channel power draw
+
+In a separate test, our H4n drew **305 mA** while recording four channels at 96 kHz and 24 bits with the backlight on and one mic using **48 V phantom power**. The recorder's input voltage is unconfirmed.
 
 ## Build
 
