@@ -8,7 +8,7 @@ Record four channels in one WAV file, spot clipping from across the room and che
 
 > **Use at your own risk.** This experimental firmware comes [without warranty](LICENSE), whether you install it or run it from SD. Recordings can be lost or corrupted. Back up your files and make a test recording before an important session.
 
-**[Install guide](#install-to-internal-flash)** · [SD trial guide](#try-from-sd) · [Recorder manual](manual.md) · [Battery life and STAMINA](batteries.md)
+**[Install guide](#install-to-internal-flash)** · [SD trial guide](#try-from-sd) · [Recorder manual](manual.md) · [Battery life and STAMINA](batteries.md) · [Join Discord](https://discord.gg/WQphbp59R9)
 
 **Download availability** — If [GitHub Releases](https://github.com/M45-Software/h4n-firmware/releases) is empty, no public release is available yet. The version above identifies the development build.
 
@@ -18,7 +18,16 @@ Record four channels in one WAV file, spot clipping from across the room and che
 
 With a 32 GB card in our original H4n, we waited **about 3 seconds after the Zoom logo appeared**, down from **about 45 seconds with Zoom 1.90**. Power-up, the bootloader and the opening animation took about four seconds on both. That puts the total wait from the power switch at **roughly 7 seconds versus 49 seconds** in this test.
 
-On Zoom 1.90, we also spent time waiting for the H4n to recognize a newly inserted card or finish formatting it. M45 uses the card's saved free-space count when available, so you can record while it checks the count in the background. If the count is missing or invalid, the recorder counts free space first.
+When you swap cards, M45 uses the saved free-space count if it’s valid. We tested a 32 GB card with that count marked unknown. **Checking Card took under 3 seconds.** We could start recording as soon as the home screen appeared, while the rest of the scan ran in the background.
+
+| 32 GB card test | Elapsed time |
+| --- | ---: |
+| Free-space recount | Under 3 seconds |
+| Background scan | About 5 seconds |
+| **Recount and scan combined** | **About 8 seconds** |
+| Quick FAT32 format (separate test) | About 2 seconds |
+
+We measured these card operations on an original H4n running test build 0.6.121 V27. Times vary by card.
 
 **Erase card** performs a quick FAT32 format. Back up the card first. Formatting deletes all partitions and files.
 
