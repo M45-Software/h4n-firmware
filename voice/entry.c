@@ -17,7 +17,7 @@ enum { LISTEN_MS = 30000 };
 static Word listen_start;
 static Word first_block, head, tail, queued, consumed;
 static Word behind, mic_used;
-static Word saved_profile, saved_source, saved_four, saved_gain, saved_mic;
+static Word saved_profile, saved_source, saved_four, saved_mic;
 static Word overrun, last_rx, jumped, inserting, ready;
 static char candidates[VOICE_WIDTH][4];
 #include "context.h"
@@ -53,8 +53,7 @@ void voice_open(Word creating)
     saved_profile = profile;
     saved_source = source;
     saved_four = four_track;
-    saved_gain = gain;
-    saved_mic = gains[0];
+    saved_mic = gains[SOURCE_MIC];
     ready = mic_used = 0;
     speech_start = VOICE_WIDTH;
 #endif
@@ -77,7 +76,6 @@ static void start_mic(void)
         audio_stop();
         mode = SILENT;
         four_track = source = 0;
-        gain = gains[0];
         profile = 3;
         monitor();
     }
@@ -89,20 +87,21 @@ static void start_mic(void)
     ready = 1;
 }
 #endif
-void voice_close(void)
+void voice_close(Word resume)
 {
 #ifdef WITH_SPEECH
     voice.listening = ready = 0;
     if (mic_used && (profile != saved_profile || four_track != saved_four ||
-        source != saved_source || gain != saved_gain || mode != MONITOR)) {
-        audio_stop();
+        source != saved_source || gains[SOURCE_MIC] != saved_mic || mode != MONITOR)) {
+        if (resume)
+            audio_stop();
         mode = SILENT;
         profile = saved_profile;
         four_track = saved_four;
         source = saved_source;
-        gain = saved_gain;
-        gains[0] = saved_mic;
-        monitor();
+        gains[SOURCE_MIC] = saved_mic;
+        if (resume)
+            monitor();
     }
 #endif
     memset(&voice, 0, sizeof voice);

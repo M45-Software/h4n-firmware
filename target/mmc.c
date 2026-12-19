@@ -2,6 +2,9 @@
 #include "board.h"
 #define CTL IO(MMC_CTL)
 #define CLK IO(MMC_CLK)
+/* MMC_FCLK = 1. Preserve the normal identification timing, use
+ * stock's 400 kHz in STAMINA and 24 MHz for data in either mode. */
+#define DATA_DIV (stamina ? 0u : 1u)
 #define ST0 IO(MMC_ST0)
 #define RLO IO(MMC_RSP6)
 #define RHI IO(MMC_RSP7)
@@ -129,8 +132,8 @@ Word sd_init(void)
     IO(MMC_FCLK) = 1;
     if (!stop_clock())
         return 0;
-    CLK = 255;
-    CLK = 511;
+    CLK = stamina ? 59 : 255;
+    CLK |= 0x100;
     IO(MMC_IE) = 0;
     IO(MMC_TOR) = 255;
     /* SPRU593A section 3.5.2: even 0xffff is only ~2.7 ms at 24 MHz.
@@ -168,7 +171,7 @@ Word sd_init(void)
     CTL = 3;
     CTL = 7;
     CTL = 4;
-    CLK = 1;
+    CLK = DATA_DIV;
     IO(MMC_BLEN) = 512;
     IO(MMC_NBLK) = 1;
     last_lba = (size << 10) | 1023;
@@ -201,7 +204,7 @@ static Word attempt(U32 lba, Word *p, Word n, Word write, Word *retry)
     IO(DMA_CFI(base)) = IO(DMA_CEI(base)) = IO(DMA_CDFI(base)) = IO(DMA_CDEI(base)) = 0;
     (void)IO(DMA_CSR(base));
     IO(DMA_CCR(base)) = write ? 0x104a : 0x4049;
-    CLK = 0x101;
+    CLK = 0x100 | DATA_DIV;
     CTL = 7;
     CTL = 0x107;
     CTL = 0x104;
@@ -231,7 +234,7 @@ static Word attempt(U32 lba, Word *p, Word n, Word write, Word *retry)
         *retry = 0;
         return 0;
     }
-    CLK = 0x101;
+    CLK = 0x100 | DATA_DIV;
     if (!stopped || !ready()) {
         *retry = 0;
         stop_clock();

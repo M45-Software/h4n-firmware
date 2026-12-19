@@ -5,10 +5,14 @@
 #include "types.h"
 enum { STANDARD_PCM, WV_LOSSLESS, WV_LOSSY };
 extern volatile Word backlight, checksums, debug_info, four_track, wavpack;
-extern volatile Word auto_cleanup, keep_pitch, battery_saver;
+extern volatile Word auto_cleanup, keep_pitch, battery_saver, link_inputs, clip_leds;
+enum { CLIP_OFF, CLIP_CHANNEL, CLIP_ALL, CLIP_COUNT };
+enum { JACK_AUTO, JACK_XLR, JACK_PHONE, JACK_COUNT };
+extern volatile Word jack_type[2];
 enum { LIGHT_OFF, LIGHT_ON, LIGHT_30S, LIGHT_1M, LIGHT_5M, LIGHT_15M, LIGHT_COUNT };
 enum { ALERT_DEFAULT = 2, ALERT_MAX = 15 };
-extern Word alert_minutes;
+enum { CONTRAST_DEFAULT = 5, CONTRAST_MAX = 8 };
+extern Word alert_minutes, contrast;
 extern volatile Word focus, choice, choice_four, choice_wv;
 enum {
     QUALITY_RATE, QUALITY_DEPTH, QUALITY_TRACKS, QUALITY_FILE,
@@ -47,7 +51,9 @@ enum {
 
 typedef enum {
     IDLE_STOP,
-    PAIR_INPUT,
+    INPUT_ONE,
+    INPUT_TWO,
+    TOGGLE_LINK,
     OPEN_FOLDERS,
     OPEN_PLAYER,
     OPEN_RECORDER_MENU,
@@ -55,8 +61,6 @@ typedef enum {
     BEGIN_PLAYBACK,
     OPEN_FORMATS,
     MIC_INPUT,
-    LEFT_INPUT,
-    RIGHT_INPUT,
     TOGGLE_DEBUG,
     STOP_CAPTURE,
     PRESS_REC,
@@ -76,12 +80,21 @@ typedef enum {
     MENU_UP,
     MENU_DOWN,
     OPEN_SETTINGS,
+    OPEN_INPUTS,
+    OPEN_JACK_TYPES,
+    OPEN_RECORD_PLAY,
+    OPEN_DISPLAY,
+    OPEN_PLUG,
+    OPEN_PHANTOM,
     OPEN_HELP,
     REDRAW_MENU,
     SD_INFO,
     OPEN_VERIFY,
     EDIT_ALERT,
     EDIT_LIGHT,
+    EDIT_CONTRAST,
+    EDIT_CLIP,
+    EDIT_JACK,
     SAVE_TOGGLE,
     MENU_MOVED,
     CLOSE_FORMATS,
@@ -97,23 +110,27 @@ typedef enum {
     SD_SHOW_REVIEW,
     SD_SHOW_CONFIRM,
     SD_TEST,
-    SD_REVALIDATE
+    SD_REVALIDATE,
+    SHOW_STAMINA_LIMIT
 } Action;
 
 Action control_action(void);
-enum { MAIN_MENU, SETTINGS_MENU, HELP_MENU };
+enum { MAIN_MENU, SETTINGS_MENU, HELP_MENU, INPUTS_MENU, JACK_TYPES_MENU, RECORD_PLAY_MENU, DISPLAY_MENU };
 typedef struct {
     const char *label;
     Action action;
-    volatile Word *toggle;
+    volatile Word *setting;
 } MenuItem;
 typedef struct {
     /* edit_value is one-based. Zero means browsing. */
-    Word screen, index, parent_index, length, edit_value;
+    Word screen, index, root_index, group_index, input_index, length, edit_value;
+    const char *title;
     const MenuItem *items;
 } Navigation;
 extern Navigation nav;
 /* Menu rows and page titles share a single copy on the DSP. */
+extern const char title_rear[];
+extern const char title_phantom[];
 extern const char title_settings[], title_card[], title_verify[];
 extern const char title_folder[], title_help[], title_quality[];
 void menu_root(void);

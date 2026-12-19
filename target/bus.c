@@ -23,7 +23,7 @@ static void reset_bus(void)
     CCR = 0;
     MODE = 0;
     STATUS = I2C_ERRORS;
-    IO(I2C_PSC) = fast ? 15 : 0;
+    IO(I2C_PSC) = fast ? (stamina ? 7 : 15) : 0;
     IO(I2C_CLKL) = IO(I2C_CLKH) = fast ? 10 : 8;
     IO(I2C_OAR) = 127;
     MODE = fast ? (I2C_MASTER | I2C_ENABLE) : (I2C_MASTER | I2C_ENABLE | I2C_TX);
@@ -278,15 +278,28 @@ Word pair(Word addr, Word value)
 }
 Word latch(Word a)
 {
+    /* System 1.90 keeps the boot-selected GPA6 state through every
+     * audio and shutdown latch update. GPB6 is a different output. */
+    a = (a & ~0x40u) | (stamina ? 0x40 : 0);
     return pair(ADDR_GPIO, 0x1200 | a) && pair(ADDR_GPIO, 0x1300 | b_latch);
 }
-Word light(Word on)
+static Word panel_control(Word command, Word value)
 {
     Word p[3];
     p[0] = 2;
-    p[1] = 5;
-    p[2] = on;
+    p[1] = command;
+    p[2] = value;
     return request(CONTROL, ADDR_PANEL, p, 3);
+}
+Word light(Word on)
+{
+    return panel_control(5, on);
+}
+Word panel_contrast(Word level)
+{
+    /* System 1.90, D7CDCD and D69D58, table at word 6D8E10. */
+    static const Word codes[CONTRAST_MAX] = {9, 11, 13, 15, 17, 18, 19, 20};
+    return level && level <= CONTRAST_MAX && panel_control(6, codes[level - 1]);
 }
 Word panel_led_packet(Word *packet)
 {
@@ -302,10 +315,47 @@ Word panel_read(Word *report, Word *gpio)
         return PANEL_MISSED;
     if (!request(GPIO, ADDR_GPIO, gpio, 2))
         return PANEL_KEYS_ONLY;
-    IO(ADC_CTL) = 0x8000;
-    delay(8);
-    battery_adc = IO(ADC_DATA) & 1023;
     return PANEL_OK;
+}
+/* One foreground owner for the battery and both unbalanced jack
+ * sensors. SPRU586B: wait for completion, then check the channel tag. */
+Word read_adc(Word channel)
+{
+    Word tag = channel << 12, n = 4096;
+    if (channel > 3 || (IO(ADC_DATA) & 0x8000))
+        return ADC_INVALID;
+    IO(ADC_CTL) = 0x8000 | tag;
+    delay(8);
+    while (--n) {
+        Word data = IO(ADC_DATA);
+        if ((data & 0xf000) == tag)
+            return data & 1023;
+    }
+    return ADC_INVALID;
+}
+/* GPB4 follows the boot power source. GPB5 high selects 48 V, low
+ * selects 24 V. Check the output pins, not the shadow, after writes.
+ * Never leave an unconfirmed enable bit for a later audio latch(). */
+static Word phantom_write(Word value)
+{
+    Word gpio[2];
+    return pair(ADDR_GPIO, 0x1300 | value) && request(GPIO, ADDR_GPIO, gpio, 2) &&
+           (gpio[1] & 0x70) == value;
+}
+Word set_phantom(Word level)
+{
+    if (level == PH_OFF) {
+        b_latch &= ~0x40u;
+        return phantom_write(b_latch);
+    }
+    if ((level != PH_24 && level != PH_48) || (b_latch & 0x40))
+        return 0;
+    /* Caller has already disabled the supply and waited 100 ms. */
+    b_latch = (b_latch & 0x10) | (level == PH_48 ? 0x20 : 0);
+    if (!phantom_write(b_latch) || !phantom_write(b_latch | 0x40))
+        return 0;
+    b_latch |= 0x40;
+    return 1;
 }
 static Word pairs(Word slave, const Word *list, Word n)
 {
@@ -313,6 +363,10 @@ static Word pairs(Word slave, const Word *list, Word n)
         if (!pair(slave, *list++))
             return 0;
     return 1;
+}
+Word read_stamina_switch(void)
+{
+    return !!(IO(GPIO_DATA) & 0x20); /* DSP GPIO5, separate from the GPA6 output. */
 }
 Word bus_init(void)
 {
@@ -328,12 +382,30 @@ Word bus_init(void)
     b_latch = temp[1] & 2 ? 32 : 48;
     if (b_latch == 32 && !pair(ADDR_GPIO, 0x1320))
         return 0;
-    return pair(ADDR_GPIO, 0x18f) && request(GPIO, ADDR_GPIO, temp, 2) && request(GPIO, ADDR_GPIO, temp, 2);
+    if (!pair(ADDR_GPIO, 0x18f) || !request(GPIO, ADDR_GPIO, temp, 2) ||
+        !request(GPIO, ADDR_GPIO, temp, 2))
+        return 0;
+    /* D5EF7B: only assert GPA6 on battery, still in PLL bypass.
+     * A failed latch must abort this boot attempt before PLL lock. */
+    stamina_position = read_stamina_switch();
+    stamina = b_latch == 48 && !(temp[1] & 3) && stamina_position;
+    if (stamina) {
+        volatile Word i;
+        if ((IO(CLKMD) & 0x11) || !latch(0x27))
+            return 0;
+        for (i = 0; i < 1660; ++i) {
+            CPU_NOP();
+            CPU_NOP();
+            CPU_NOP();
+        }
+    }
+    return 1;
 }
 static void poll_delay(void)
 {
     Word start = ticks, n = 1024;
-    while (TICKS(start) < RATE_POLL_MS && --n)
+    /* Keep the boot and shutdown handshakes independent of button polling. */
+    while (TICKS(start) < 16 && --n)
         delay(1024);
 }
 static Word boot_sample(void)
@@ -348,6 +420,7 @@ void bus_shutdown(void)
     /* Stock 1.90 raises GPA2 twice, with seven GPIO reads between
      * writes and one after. Preserve the boot-selected port B outputs.
      * Never gate GPIO7 on switch release or a successful bus transfer. */
+    b_latch &= ~0x40u;
     latch(0xa7);
     for (i = 0; i < 7; ++i) {
         poll_delay();
@@ -367,7 +440,6 @@ Word bus_online(void)
                                  0x4b50, 0x3070, 0x500, 0x700,  0x5100, 0x5300};
     /* 0.5 recorder routing at the initial 44.1 kHz clock. */
     static const Word record[] = {0x1060, 0x3074, 0x0a08, 0x0117, 0x0317};
-    Word p[3];
     fast = 1;
     reset_bus();
     if (!pairs(ADDR_CLOCK, clock, LEN(clock)) || !pairs(ADDR_CODEC, codec, LEN(codec)) || !latch(0x27))
@@ -379,10 +451,7 @@ Word bus_online(void)
         return 0;
     if (!boot_sample() || !boot_sample())
         return 0;
-    p[0] = 2;
-    p[1] = 6;
-    p[2] = 17;
-    if (!request(CONTROL, ADDR_PANEL, p, 3) || !pair(ADDR_CODEC, 0x32fc))
+    if (!panel_contrast(CONTRAST_DEFAULT) || !pair(ADDR_CODEC, 0x32fc))
         return 0;
     init_wipers();
     /* Both the bootloader and the 0.5 recorder clear GPA2 before CMD0.

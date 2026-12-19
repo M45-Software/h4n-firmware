@@ -8,8 +8,9 @@ PanelInput buttons;
 static Word prev[9], arrow, consumed[3], missed_polls;
 static Word repeat_key, repeat_time, repeat_delay;
 Word panel_warning, panel_phase, redraw, acknowledged;
-Word controls_locked, unlock_hint, last_detect;
-static Word hint_time, low_samples;
+Word controls_locked, unlock_hint, last_detect, stamina_hint;
+static Word switch_samples, switch_time;
+static Word hint_time, low_samples, battery_time;
 static Word idle_seconds, second_start;
 
 static void wake_light(void)
@@ -20,6 +21,7 @@ static void wake_light(void)
 /* One word per pair of acknowledged LCD columns, left column first.
  * Drawing and panel transfers still use one word per column. */
 static Word sent[8][64];
+static Word sent_contrast, contrast_time;
 static Word invalid, scan_row, sending, sent_light, light_failed, light_time;
 
 static inline Word column_pair(const Word *p)
@@ -98,7 +100,8 @@ static void input_health(Word status)
  * update prev, so holding a rejected press cannot submit it later. */
 static void guard_confirmation(void)
 {
-    Word prompt = page == REVIEW_PAGE || page == CONFIRM_PAGE ||
+    Word prompt = page == PLUG_CONFIRM || page == PHANTOM_CONFIRM ||
+                  page == REVIEW_PAGE || page == CONFIRM_PAGE ||
                   page == DETAILS_PAGE || page == DELETE_PAGE;
     if (page == VOICE_PAGE && voice.accepted)
         prompt = 1;
@@ -169,20 +172,54 @@ static void levels(void)
 }
 
 /* System 1.90 checks GPB0 at boot (0xd5ef4d) and while polling
- * (0xd4bfec). Only use the ADC for the AA gauge. Require eight low
- * samples and a higher recovery voltage to avoid light-load chatter. */
+ * (0xd4bfec). Keep adapter detection live at panel cadence. Sample
+ * the AA gauge at boot, on unplug and once per second thereafter. */
 static void sample_power(Word port_b)
 {
-    if (port_b & 1)
+    Word adc, now = ticks, elapsed = now - battery_time;
+    if (port_b & 1) {
         battery = POWER_ADAPTER;
-    else if (battery_adc < (battery ? 0x120 : 0x128)) {
-        if (low_samples < 8)
-            ++low_samples;
-        battery = low_samples < 8;
+        low_samples = 0;
         return;
-    } else
-        battery = 1 + (battery_adc >= 0x150) + (battery_adc >= 0x180);
-    low_samples = 0;
+    }
+    if (battery != POWER_ADAPTER && elapsed < 1000)
+        return;
+    /* Carry the sub-poll remainder, but skip missed samples after a stall. */
+    if (battery == POWER_ADAPTER || elapsed >= 1000 + RATE_POLL_MS)
+        battery_time = now;
+    else
+        battery_time += 1000;
+    adc = read_adc(0);
+    if (adc == ADC_INVALID)
+        return;
+    /* Two independent low readings reject a dip without an eight-second lag. */
+    if (adc < (battery ? 0x120 : 0x128)) {
+        battery = !low_samples;
+        low_samples = 1;
+    } else {
+        battery = 1 + (adc >= 0x150) + (adc >= 0x180);
+        low_samples = 0;
+    }
+}
+
+/* Check the physical pin even on adapter power or a failed panel read.
+ * Changing the PLL and audio clocks is strictly a boot operation. */
+static void sample_stamina(void)
+{
+    Word position = read_stamina_switch();
+    if (position == stamina_position)
+        switch_samples = 0;
+    else if (++switch_samples == 3) {
+        switch_samples = 0;
+        stamina_position = position;
+        stamina_hint = SWITCH_PENDING;
+        wake_light();
+        panel_transition();
+    }
+    if (stamina_hint == SWITCH_VISIBLE && TICKS(switch_time) >= 3000) {
+        stamina_hint = SWITCH_HIDDEN;
+        panel_transition();
+    }
 }
 
 Word panel_sample(Word armed)
@@ -191,6 +228,7 @@ Word panel_sample(Word armed)
     Word r[15], g[2], i;
     Word suppress = controls_locked, activity;
     Word status = panel_read(r, g);
+    sample_stamina();
     /* GPA3 is active low. A missing report is not a removal event. */
     if (status == PANEL_OK) {
         sample_power(g[1]);
@@ -291,10 +329,20 @@ Word panel_sample(Word armed)
     buttons.keys = r[0] & (MENU | CLICK | LEVEL_KEYS) & ~(prev[0] & (MENU | CLICK));
     buttons.transport = (r[1] & (UP | DOWN | REC | STOP)) & ~(prev[1] & (REC | STOP));
     buttons.play = r[2] & ~prev[2] & PLAY;
-    /* Some panels also report MIC and the paired input in byte 1. */
+    /* Prefer the individual buttons in byte 7. Some panels also send
+     * MIC / paired-input codes in byte 1. Keep held keys visible to
+     * confirmation guards, but switch inputs only once per press. */
     buttons.input_a = r[7] & INPUT_KEYS;
-    if (!buttons.input_a && mode != CAPTURE)
-        buttons.input_a = (r[1] & 6) ? MIC_KEY : (r[1] & 8) ? PAIR_KEYS : 0;
+    if (page == HOME && buttons.input_a == PAIR_KEYS) {
+        /* Accept staggered presses. Consume both until released so a
+         * held chord cannot toggle repeatedly or select a stray gain. */
+        consumed[1] |= PAIR_KEYS;
+    } else {
+        if (!buttons.input_a)
+            buttons.input_a = (r[1] & 6) ? MIC_KEY : (r[1] & 8) ? LEFT_KEY : 0;
+        if (page == HOME && ((prev[1] | prev[7]) & INPUT_KEYS))
+            buttons.input_a = 0;
+    }
     buttons.input_b = r[8] & ~prev[8] & TRACK_KEYS;
     arrows(r, status != PANEL_OK || controls_locked || suppress);
     guard_confirmation();
@@ -305,21 +353,30 @@ Word panel_sample(Word armed)
 }
 void refresh(void)
 {
+    switch_samples = stamina_hint = 0;
     low_samples = 0;
+    battery_time = ticks - 1000;
     wake_light();
     invalid = 255;
     panel_phase = WAIT_PAINT;
     missed_polls = panel_warning = 0;
+    sent_contrast = CONTRAST_DEFAULT; /* bus_online already set it */
     sent_light = LIGHT_UNKNOWN;
     light_failed = 0;
     sending = scan_row = 0;
 }
 /* Time the warning independently of LCD repaints. The power-saving
  * pulse takes precedence over the faster card warning until shutdown. */
-static void update_light(void)
+static void update_panel_controls(void)
 {
     static const Word timeout[LIGHT_COUNT] = {0, 0xffff, 30, 60, 300, 900};
-    Word wanted = screen_light;
+    Word wanted = screen_light, level = contrast;
+    if (page == MENU_PAGE && nav.edit_value && nav.items[nav.index].action == EDIT_CONTRAST)
+        level = nav.edit_value;
+    if (level != sent_contrast && (sent_contrast || TICKS(contrast_time) >= 100)) {
+        contrast_time = ticks;
+        sent_contrast = panel_contrast(level) ? level : 0;
+    }
     /* Ticks wrap every 65.536 seconds. Keep whole seconds and carry
      * the fractional interval through late polls and warning flashes. */
     while (idle_seconds < 900 && TICKS(second_start) >= 1000) {
@@ -327,11 +384,15 @@ static void update_light(void)
         ++idle_seconds;
     }
     if (wanted == LIGHT_DEFAULT)
-        wanted = idle_seconds < timeout[backlight];
+        /* Limit normal illumination only. Alert pulses have their own timing. */
+        wanted = idle_seconds < timeout[backlight] && (!stamina || idle_seconds < 10);
     else if (wanted == FLASH_LIGHT)
         wanted = !(ticks & 512);
+    /* All takes over for three pulses without resetting the idle timer. */
     if (shutdown_ready)
         wanted = 0;
+    else if (clip_light != LIGHT_DEFAULT)
+        wanted = clip_light;
     else if (!battery && battery_saver)
         wanted = (ticks & 2047) < 128;
     if (sent_light != wanted && (!light_failed || TICKS(light_time) >= 100)) {
@@ -345,7 +406,7 @@ static void update_light(void)
 Word flush_pages(void)
 {
     Word i, n = 0, row;
-    update_light();
+    update_panel_controls();
     for (i = 0; i < 8 && n < 2; i++) {
         row = scan_row;
         scan_row = (scan_row + 1) & 7;
@@ -391,7 +452,7 @@ Word panel_present(void)
 {
     if (mode == CAPTURE && defer_capture_lcd()) {
         /* A deferred frame must not stretch a short pulse for seconds. */
-        update_light();
+        update_panel_controls();
         return 0;
     }
     /* Keep the frame immutable across input polls. Coalesce live
@@ -408,12 +469,19 @@ Word panel_present(void)
         return 0;
     }
     sending = 0;
+    /* Start the three seconds only after the notice reached the LCD.
+     * A covered prompt must be repainted and released before REC works. */
+    if (stamina_hint == SWITCH_PENDING && !shutdown_count && !shutdown_ready &&
+        !(page == HOME && mode == CAPTURE && (power_key || level_overlay == LEVEL_STOP_FIRST))) {
+        switch_time = ticks;
+        stamina_hint = SWITCH_VISIBLE;
+    }
     if (redraw) {
         /* The acknowledged frame predates the pending selection. */
         panel_phase = WAIT_PAINT;
         return 0;
     }
-    if (panel_phase == WAIT_FLUSH && !shutdown_count && !shutdown_ready && !level_overlay)
+    if (panel_phase == WAIT_FLUSH && !shutdown_count && !shutdown_ready && !level_overlay && !stamina_hint)
         panel_phase = WAIT_RELEASE;
     return 1;
 }

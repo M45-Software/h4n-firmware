@@ -30,13 +30,12 @@ static Action home_action(void)
         return mode == CAPTURE ? STOP_CAPTURE : IDLE_STOP;
     if (debug_info && buttons.chord)
         return TOGGLE_DEBUG;
-    if (mode == CAPTURE) {
-        if (four_track && inputs)
-            return inputs & MIC_KEY ? MIC_INPUT : PAIR_INPUT;
+    if (inputs == PAIR_KEYS)
+        return TOGGLE_LINK;
+    if (inputs)
+        return inputs & MIC_KEY ? MIC_INPUT : inputs & LEFT_KEY ? INPUT_ONE : INPUT_TWO;
+    if (mode == CAPTURE)
         return MENU_POLL;
-    }
-    if ((inputs & PAIR_KEYS) == PAIR_KEYS)
-        return PAIR_INPUT;
     if (buttons.input_b & FOLDER_KEY)
         return OPEN_FOLDERS;
     if (buttons.input_b & FILE_KEY)
@@ -49,12 +48,6 @@ static Action home_action(void)
         return BEGIN_PLAYBACK;
     if (buttons.input_b & WAV_KEY)
         return OPEN_FORMATS;
-    if (inputs & MIC_KEY)
-        return MIC_INPUT;
-    if (inputs & LEFT_KEY)
-        return LEFT_INPUT;
-    if (inputs & RIGHT_KEY)
-        return RIGHT_INPUT;
     return MENU_POLL;
 }
 

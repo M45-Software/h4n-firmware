@@ -9,6 +9,12 @@ Word board_init(void);
 void power_down(void);
 /* GPIO contains power and card detect. Never use it on a partial read. */
 enum { PANEL_MISSED, PANEL_OK, PANEL_KEYS_ONLY };
+enum { PH_OFF, PH_24, PH_48, PH_UNKNOWN };
+#define ADC_INVALID 0xffffu
+Word read_adc(Word channel);
+Word read_stamina_switch(void);
+Word set_mic_bias(Word on);
+Word set_phantom(Word level);
 Word panel_read(Word *report, Word *gpio);
 Word panel_page(Word page, const Word *data);
 enum { LED_STEREO = 0x80, LED_4CH = 0x40, LED_MTR = 0x20 };
@@ -16,7 +22,11 @@ enum { LED_MIC = 0x10, LED_IN1 = 0x20, LED_IN2 = 0x40, LED_REC = 1 };
 Word lights(Word mode_led, Word flags);
 Word panel_led_packet(Word *packet);
 Word light(Word on);
-Word set_input(void);
+Word panel_contrast(Word level);
+/* Routing changes configure both channels. Level changes touch only the selected pair. */
+Word set_input(Word routing);
+/* Debounced quarter-inch flags, input 1 in bit 0 and input 2 in bit 1. */
+void route_jacks(Word mask);
 Word set_rate(Word fmt);
 Word set_output(Word on);
 Word set_volume(void);
@@ -32,7 +42,11 @@ void audio_stop(void);
  * contain inputs 1/2 followed by the microphone pair in the same layout. */
 Word audio_tail(Word *dst);
 Word audio_gate(Word pause);
+/* Complete any pending analog power check before starting a take. */
+Word input_ready(Word force);
+/* STAMINA uses just the selected receiver, including during capture. */
 void audio_monitor(void);
+void audio_idle(void);
 const Word *audio_rx(Word *lost);
 Word *audio_half(Word index);
 void audio_play(Word paused);

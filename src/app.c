@@ -11,19 +11,73 @@ const char saving_wav[] = "Saving";
 const char loading_wav[] = "Loading";
 const char verifying_wav[] = "Verifying take";
 Word mount_pending, mount_attempts, level_overlay;
-static Word level_time, result_time;
+static Word level_time, result_time, settings_warning;
 Word shutdown_ready; /* Bounded final LCD batches before releasing GPIO7. */
 static Word last_poll, last_paint, last_buffer, last_led, settle, armed, hold_start;
 static Word progress_time, progress_poll, from_settings;
 Word progress_percent, progress_number;
 static Word number_time, chase_time, chase_led;
-enum { CHASE_MS = 160, PROGRESS_NUMBER_MS = 500 };
+enum { CHASE_MS = 160, PROGRESS_NUMBER_MS = 500, STAMINA_PULSE_MS = 48, STAMINA_PERIOD_MS = 2000 };
 VerifyBatch batch;
 static Word folder_from_menu, scan_warned;
 static U32 progress_total, progress_remainder;
 Word record_led;
 static Word spins, loading, boot_polls;
-static Word sent_mode, sent_flags, led_failed, led_attempt;
+static Word sent_mode, sent_flags, led_failed, led_attempt, pulse_start;
+/* Three input timers and one shared All timer. A clip during cooldown
+ * is consumed, never queued. Keep deadlines across meter clears. */
+enum { ALL_INPUTS = LED_MIC | LED_IN1 | LED_IN2, ALL_MODES = LED_STEREO | LED_4CH | LED_MTR,
+       CLIP_PHASE_MS = 96, CLIP_INTERVAL_MS = 2000 };
+Word clip_light;
+static Word clip_active, clip_burst, clip_start[SOURCE_COUNT + 1];
+static Word clip_lamps(Word four, Word inputs)
+{
+    Word events = input_clip_events, flash = 0, now = ticks, i;
+    const Word all = LED_MIC << SOURCE_COUNT;
+    input_clip_events = 0;
+    clip_light = LIGHT_DEFAULT;
+    if (!clip_leds || (mode != MONITOR && mode != CAPTURE) || shutdown_ready) {
+        clip_burst = 0;
+        events = 0;
+    }
+    if (events || clip_active) {
+        /* External channels come first in 4CH. Linked gains still have
+         * independent clip detectors. Both mic channels share one lamp. */
+        Word mic = four ? events & 12 : source == SOURCE_MIC && events;
+        Word jacks = four || source != SOURCE_MIC ? events & 3 : 0;
+        Word requested = (mic ? LED_MIC : 0) | (jacks & 1 ? LED_IN1 : 0) |
+                         (jacks & 2 ? LED_IN2 : 0);
+        if (clip_leds == CLIP_ALL) {
+            clip_burst &= all;
+            requested = events ? all : 0;
+        } else
+            clip_burst &= inputs;
+        for (i = 0; i <= SOURCE_COUNT; ++i) {
+            Word bit = LED_MIC << i;
+            Word age = (Word)(now - clip_start[i]);
+            Word on;
+            if (age >= CLIP_INTERVAL_MS)
+                clip_active &= ~bit;
+            if ((requested & bit) && !(clip_active & bit)) {
+                clip_start[i] = now;
+                clip_active |= bit;
+                clip_burst |= bit;
+                age = 0;
+            }
+            if (age >= 6 * CLIP_PHASE_MS)
+                clip_burst &= ~bit;
+            if (!(clip_burst & bit))
+                continue;
+            on = age < CLIP_PHASE_MS || (age >= 2 * CLIP_PHASE_MS && age < 3 * CLIP_PHASE_MS) ||
+                 (age >= 4 * CLIP_PHASE_MS && age < 5 * CLIP_PHASE_MS);
+            if (bit == all)
+                clip_light = on;
+            else if (on)
+                flash |= bit;
+        }
+    }
+    return flash;
+}
 static void update_leds(void)
 {
     Word four = four_meters();
@@ -32,9 +86,11 @@ static void update_leds(void)
 #ifdef WITH_SPEECH
     Word processing = page == VOICE_PAGE && !shutdown_ready && voice_processing();
 #endif
-    Word flags = source == 0 ? LED_MIC : source == 1 ? LED_IN1 : source == 2 ? LED_IN2 : LED_IN1 | LED_IN2;
+    Word flash;
+    Word flags = source == SOURCE_MIC ? LED_MIC : LED_IN1 | LED_IN2;
     if (four)
-        flags = LED_MIC | LED_IN1 | LED_IN2;
+        flags = ALL_INPUTS;
+    flash = clip_lamps(four, flags);
 #ifdef WITH_SPEECH
     chase |= processing;
     if (page == VOICE_PAGE && voice.listening && !voice.draft && !shutdown_ready)
@@ -63,6 +119,19 @@ static void update_leds(void)
     } else
         voice.dots = 0;
 #endif
+    /* The LCD icon keeps its half-second blink in both modes. */
+    if (stamina) {
+        mode_led = 0;
+        if (mode == CAPTURE && TICKS(pulse_start) >= STAMINA_PERIOD_MS)
+            pulse_start = ticks;
+        flags = mode == CAPTURE && TICKS(pulse_start) < STAMINA_PULSE_MS ? LED_REC : 0;
+    }
+    /* Normally lit inputs blink dark. STAMINA inputs blink bright. */
+    if (clip_light != LIGHT_DEFAULT) {
+        flags = (flags & LED_REC) | (clip_light ? ALL_INPUTS : 0);
+        mode_led = clip_light ? ALL_MODES : 0;
+    } else
+        flags ^= flash;
     /* A failed second packet may have left a partial update. Retry the
      * latest state, even if it matches the last fully successful pair. */
     if (led_failed ? TICKS(led_attempt) < 250 : (sent_mode == mode_led && sent_flags == flags))
@@ -77,7 +146,7 @@ static void show(Word next)
     panel_transition();
     level_overlay = LEVEL_NONE;
     if (page == VOICE_PAGE && next != VOICE_PAGE)
-        voice_close();
+        voice_close(1);
     page = next;
     debug_page = 0;
 }
@@ -114,6 +183,9 @@ static void report(Word err)
         break;
     case LIMIT:
         result(NOTICE_WAV_SAVED_AT_LIMIT);
+        break;
+    case STAMINA_LIMIT:
+        result(NOTICE_STAMINA);
         break;
     case BAD_WAV:
         result(NOTICE_INVALID_WAV);
@@ -179,6 +251,8 @@ void progress_advance(Word sectors_done)
 void progress(void)
 {
     service_audio();
+    if (phantom || plug_power)
+        phantom_watch();
     if (page != BUSY_PAGE) {
         /* Long FAT scans can run before the first home screen. */
         if (mount_pending)
@@ -205,11 +279,6 @@ void progress(void)
         redraw = 1;
     }
     panel_present();
-}
-static void saved(void)
-{
-    if (!preferences_save())
-        result(NOTICE_SETTINGS_NOT_SAVED);
 }
 static void finish_capture(void)
 {
@@ -322,7 +391,7 @@ static void list_input(Action key)
             elapsed = 0;
             show(parent);
             preferred_folder = disk.folder;
-            saved();
+            preferences_request();
         }
     } else if (key == MENU_UP) {
         cursor = cursor ? cursor - 1 : last;
@@ -468,6 +537,10 @@ static void player_input(Action a)
 }
 static void open_format(Word settings_page)
 {
+    if (stamina) {
+        result(NOTICE_STAMINA);
+        return;
+    }
     from_settings = settings_page;
     choice = profile;
     choice_four = four_track;
@@ -493,7 +566,7 @@ static void format_input(Action key)
             wavpack = choice_wv;
             /* RX always supplies full samples. The clock stays unchanged. */
             audio_format = recording_profile();
-            saved();
+            preferences_request();
         }
         return;
     }
@@ -502,15 +575,68 @@ static void format_input(Action key)
             return;
         four_track = choice_four;
         wavpack = choice_wv;
-        source = 0;
-        gain = gains[0];
+        source = SOURCE_MIC;
     } else {
         if (choice == profile)
             return;
         profile = choice;
     }
     monitor();
-    saved();
+    preferences_request();
+}
+static void show_level(Word kind)
+{
+    level_overlay = kind;
+    level_time = ticks;
+    redraw = 1;
+}
+/* Both jacks stay live. Only MIC <-> external changes the stereo route.
+ * Linking starts at the quieter gain so neither input jumps up. */
+static void select_input(Word next, Word toggle)
+{
+    Word before = source, left = gains[SOURCE_IN1], right = gains[SOURCE_IN2];
+    Word configure = !four_track && ((before == SOURCE_MIC) != (next == SOURCE_MIC));
+    Word restart = stamina && mode == MONITOR && configure;
+    /* Never tear down an active RX ring or change analog power mid-take. */
+    if (stamina && mode == CAPTURE && configure) {
+        show_level(LEVEL_STOP_FIRST);
+        return;
+    }
+    /* Bus waits call service_audio(). Quiesce the old route before
+     * changing the shared source or touching the codec. */
+    if (restart) {
+        audio_stop();
+        mode = SILENT;
+    }
+    source = next;
+    if (toggle && !link_inputs && left != right) {
+        gains[SOURCE_IN1] = gains[SOURCE_IN2] = left < right ? left : right;
+        if (four_track || source)
+            configure = 1;
+    }
+    if (configure && !set_input(1)) {
+        source = before;
+        gains[SOURCE_IN1] = left;
+        gains[SOURCE_IN2] = right;
+        if (restart)
+            monitor();
+        else
+            set_input(1);
+        show_level(LEVEL_INPUT_ERROR);
+        return;
+    }
+    if (!four_track && (before == SOURCE_MIC) != (source == SOURCE_MIC))
+        input_clip_events = clip_burst = 0;
+    if (restart) {
+        audio_monitor();
+        mode = MONITOR;
+    }
+    if (page == HOME)
+        show_level(LEVEL_GAIN);
+    if (toggle) {
+        link_inputs ^= 1;
+        preferences_request();
+    }
 }
 static void menu_input(Action a)
 {
@@ -520,6 +646,12 @@ static void menu_input(Action a)
         a = menu_back();
     if (a == MENU_ACTIVATE)
         a = menu_open();
+    if (a == MENU_RETURN_HOME) {
+        show(HOME);
+        if (!nav.edit_value)
+            return;
+        a = finish_setting_edit();
+    }
     redraw = 1;
     switch (a) {
     case MENU_UP:
@@ -527,11 +659,6 @@ static void menu_input(Action a)
         break;
     case MENU_DOWN:
         menu_next();
-        break;
-    case MENU_RETURN_HOME:
-        show(HOME);
-        if (nav.edit_value && finish_setting_edit() == SAVE_TOGGLE)
-            saved();
         break;
     case SD_INFO:
         cursor = 0;
@@ -553,12 +680,32 @@ static void menu_input(Action a)
     case OPEN_FORMATS:
         open_format(1);
         break;
+    case SHOW_STAMINA_LIMIT:
+        result(NOTICE_STAMINA);
+        break;
+    case OPEN_PLUG:
+        if (plug_power)
+            plug_off();
+        else if (!ext_mic)
+            result(NOTICE_CONNECT_MIC);
+        else if (mode == MONITOR)
+            show(PLUG_CONFIRM);
+        break;
+    case OPEN_PHANTOM:
+        phantom_choice = phantom == PH_UNKNOWN ? PH_OFF : phantom;
+        show(PHANTOM_PAGE);
+        break;
+    case TOGGLE_LINK:
+        select_input(source, 1);
+        break;
     case SAVE_TOGGLE:
-        if (nav.items[nav.index].toggle == &auto_cleanup) {
+        if (nav.items[nav.index].action == EDIT_JACK)
+            apply_jacks();
+        if (nav.items[nav.index].setting == &auto_cleanup) {
             scan_release();
             scan_state = SCAN_PENDING;
         }
-        saved();
+        preferences_request();
         break;
     default:
         break;
@@ -605,13 +752,6 @@ static void sd_input(Action key)
             result(NOTICE_FORMAT_FAILED);
     }
 }
-static void show_level(Word kind)
-{
-    level_overlay = kind;
-    level_time = ticks;
-    redraw = 1;
-}
-
 /* The side keys work over ordinary pages. Never switch the codec to its
  * input path during playback, or wake the output just to preset volume. */
 static void level_input(Action a)
@@ -623,20 +763,32 @@ static void level_input(Action a)
         if (a == RAISE_VOLUME && volume < 31)
             ++volume;
         if (before != volume && output_on && !set_volume()) {
+            volume = before;
             fault = OUTPUT_FAIL;
             return;
         }
+        if (before != volume)
+            preferences_request();
         show_level(LEVEL_VOLUME);
     } else if (mode == MONITOR || mode == CAPTURE) {
+        Word before = gains[source];
         if (a == RAISE_GAIN) {
-            if (gain < 7)
-                ++gain;
-        } else if (gain)
-            --gain;
-        if (gain != gains[source]) {
-            gains[source] = gain;
-            set_input();
+            if (before < 7)
+                ++gains[source];
+        } else if (before)
+            --gains[source];
+        if (source && link_inputs)
+            gains[SOURCE_IN1] = gains[SOURCE_IN2] = gains[source];
+        if (before != gains[source] && !set_input(0)) {
+            gains[source] = before;
+            if (source && link_inputs)
+                gains[SOURCE_IN1] = gains[SOURCE_IN2] = before;
+            set_input(0);
+            show_level(LEVEL_INPUT_ERROR);
+            return;
         }
+        if (before != gains[source])
+            preferences_request();
         show_level(LEVEL_GAIN);
     }
 }
@@ -689,7 +841,7 @@ static void home_input(Action a)
         } else {
             record_led = 1;
             buffer_percent = 0;
-            last_buffer = last_led = ticks;
+            pulse_start = last_buffer = last_led = ticks;
         }
         redraw = 1;
         break;
@@ -700,25 +852,63 @@ static void home_input(Action a)
         }
         break;
     case MIC_INPUT:
-    case LEFT_INPUT:
-    case RIGHT_INPUT:
-    case PAIR_INPUT:
-        /* In 4-track mode the input buttons only select the gain pair. */
-        if (four_track)
-            source = a == MIC_INPUT ? 0 : 3;
-        else
-            source = a == MIC_INPUT ? 0 : a == LEFT_INPUT ? 1 : a == RIGHT_INPUT ? 2 : 3;
-        gain = gains[source];
-        if (!four_track)
-            set_input();
-        show_level(LEVEL_GAIN);
+    case INPUT_ONE:
+    case INPUT_TWO:
+    case TOGGLE_LINK:
+        select_input(a == MIC_INPUT ? SOURCE_MIC : a == INPUT_TWO ? SOURCE_IN2 : SOURCE_IN1,
+                     a == TOGGLE_LINK);
         break;
     case MENU_ACTIVATE:
         clear_words(clipped, LEN(clipped));
+        input_clip_events = clip_burst = 0;
         redraw = 1;
         break;
     default:
         break;
+    }
+}
+static void input_power_keys(Action key)
+{
+    if (key == MENU_RETURN_HOME) {
+        show(HOME);
+        return;
+    }
+    if (key == MENU_GO_BACK || power_key || controls_locked) {
+        show(page == PHANTOM_CONFIRM ? PHANTOM_PAGE : MENU_PAGE);
+        return;
+    }
+    if (page == PLUG_CONFIRM) {
+        if (key == PRESS_REC) {
+            plug_on();
+            show(MENU_PAGE);
+        }
+    } else if (page == PHANTOM_WAIT) {
+        if (phantom_ready())
+            show(MENU_PAGE);
+    } else if (page == PHANTOM_CONFIRM) {
+        /* guard_confirmation() requires a completed LCD frame, release
+         * and a fresh REC edge. No preview or navigation applies power. */
+        if (key == PRESS_REC && mode == MONITOR && phantom != PH_UNKNOWN) {
+            phantom_begin();
+            show(PHANTOM_WAIT);
+        }
+    } else if (key == MENU_ACTIVATE) {
+        if (phantom_choice == PH_OFF) {
+            phantom_off();
+            show(MENU_PAGE);
+        } else if (phantom == PH_UNKNOWN) {
+            phantom_problem = PH_BUS;
+            show(MENU_PAGE);
+        } else if (mode == MONITOR)
+            show(PHANTOM_CONFIRM);
+        else
+            result(NOTICE_CODEC_ERROR);
+    } else if (key == MENU_UP || key == MENU_DOWN) {
+        if (key == MENU_UP && phantom_choice)
+            --phantom_choice;
+        if (key == MENU_DOWN && phantom_choice < PH_48)
+            ++phantom_choice;
+        redraw = 1;
     }
 }
 static void dispatch(void)
@@ -770,7 +960,7 @@ static void dispatch(void)
                 if (creating) {
                     elapsed = 0;
                     preferred_folder = disk.folder;
-                    saved();
+                    preferences_request();
                 }
             } else if (status == NAME_IO)
                 result(NOTICE_SD_ERROR);
@@ -790,7 +980,9 @@ static void dispatch(void)
         }
         return;
     }
-    if (page == MENU_PAGE)
+    if (page == PLUG_CONFIRM || page == PHANTOM_PAGE || page == PHANTOM_CONFIRM || page == PHANTOM_WAIT)
+        input_power_keys(key);
+    else if (page == MENU_PAGE)
         menu_input(key);
     else if (page == WAV_PAGE)
         format_input(key);
@@ -813,6 +1005,24 @@ static void dispatch(void)
     else if (page == SD_PAGE || page == REVIEW_PAGE || page == CONFIRM_PAGE)
         sd_input(key);
 }
+/* Also used when closing the desktop recorder. A power request cannot
+ * cut short a take. The power switch must be held again after Stop. */
+void prepare_shutdown(void)
+{
+    if (mode == CAPTURE)
+        return;
+    if (plug_power)
+        plug_off();
+    if (phantom)
+        phantom_off();
+    if (output_on)
+        end_playback();
+    audio_stop();
+    mode = SILENT;
+    if (page == VOICE_PAGE)
+        voice_close(0); /* Restore the recording profile without restarting RX. */
+    preferences_service(PREF_SHUTDOWN);
+}
 static Word shutdown(void)
 {
     enum { STEPS = 3, STEP_MS = 500 };
@@ -829,16 +1039,15 @@ static Word shutdown(void)
     if (!armed)
         return 0;
     if (!shutdown_count) {
+        if (page == PLUG_CONFIRM || page == PHANTOM_WAIT || page == PHANTOM_CONFIRM)
+            show(MENU_PAGE);
         level_overlay = LEVEL_NONE;
         hold_start = now;
     }
     held = (Word)(now - hold_start);
     if (held >= STEPS * STEP_MS) {
         armed = shutdown_count = 0;
-        if (output_on)
-            end_playback();
-        audio_stop();
-        mode = SILENT;
+        prepare_shutdown();
         lights(0, 0);
         shutdown_ready = 4;
         panel_transition();
@@ -897,18 +1106,22 @@ static Word try_mount(void)
 void app_init(void)
 {
     crc_init();
+    phantom_reset();
+    input_clip_events = clip_burst = clip_active = 0;
+    clip_light = LIGHT_DEFAULT;
     source = four_track = wavpack = 0;
-    gain = gains[0] = 5;
-    gains[1] = gains[2] = gains[3] = 2;
-    volume = 16;
     profile = 3; /* 48 kHz, 24-bit */
     backlight = LIGHT_1M;
     debug_info = 0;
     battery = 1; /* Suppress the warning until we have valid samples. */
     checksums = 1;
     alert_minutes = ALERT_DEFAULT;
+    settings_warning = 0;
     preferences_init();
-    sent_mode = led_failed = chase_led = mount_pending = 0;
+    if (jack_type[0] || jack_type[1])
+        apply_jacks();
+    sent_mode = 0xffff; /* Even an all-off first state must clear the loader's lamps. */
+    led_failed = chase_led = mount_pending = 0;
     mode = SILENT;
     unmount();
     absent = 1;
@@ -949,7 +1162,8 @@ static void poll_input(void)
         if (shutdown_count)
             redraw = 1;
         armed = shutdown_count = 0;
-        if (page == REVIEW_PAGE || page == CONFIRM_PAGE || page == DELETE_PAGE)
+        if (page == REVIEW_PAGE || page == CONFIRM_PAGE || page == DELETE_PAGE ||
+            page == PLUG_CONFIRM || page == PHANTOM_CONFIRM || page == PHANTOM_WAIT)
             show(HOME);
         else if (status == PANEL_KEYS_ONLY &&
                  (control_action() != MENU_POLL || acknowledged))
@@ -969,10 +1183,6 @@ static void poll_input(void)
     if (mount_pending && !absent && TICKS(settle) >= 1000) {
         if (!try_mount())
             return; /* This poll predates the new dialog. */
-        if (four_track && source) {
-            source = 3;
-            gain = gains[3];
-        }
         monitor();
         redraw = 1;
     }
@@ -983,6 +1193,9 @@ void step(void)
 {
     static Word last_scan;
     pump();
+    phantom_watch();
+    if (page == PLUG_CONFIRM && !ext_mic)
+        show(MENU_PAGE);
 #ifdef WITH_SPEECH
     if (page == VOICE_PAGE && !shutdown_ready && voice_process())
         redraw = 1;
@@ -993,6 +1206,11 @@ void step(void)
         finish_player();
     /* A watchdog on poll iterations keeps STOP reachable if Timer 0 stops. */
     if (TICKS(last_poll) < RATE_POLL_MS && ++spins < 60000u) {
+        /* Service just the two pulse edges between 32 ms input polls.
+         * Use the normal panel owner and leave failed writes to its retry. */
+        if (stamina && mode == CAPTURE && !led_failed &&
+            TICKS(pulse_start) >= (sent_flags & LED_REC ? STAMINA_PULSE_MS : STAMINA_PERIOD_MS))
+            update_leds();
         /* One bounded read in spare audio time. Only monitor can reclaim. */
         if (mounted && auto_cleanup && scan_state < SCAN_DONE &&
             (page == HOME || page == SD_PAGE) && !shutdown_count && !panel_warning &&
@@ -1005,11 +1223,25 @@ void step(void)
                 report(SD_FAIL);
             else if (scan_state != before && scan_state >= SCAN_RECLAIM)
                 redraw = 1;
+            return;
         }
+        if (page == VOICE_PAGE)
+            return; /* Matching work continues between input polls. */
+        /* Only after pumping audio, with no full SD batch waiting.
+         * Never sleep inside a peripheral wait or a scan slice. */
+        if (stamina && (mode == MONITOR || (mode == CAPTURE && fill < capture_batch())) &&
+            !fault && !shutdown_count && !shutdown_ready && !mount_pending &&
+            !panel_warning && page != BUSY_PAGE && TICKS(last_poll) < RATE_POLL_MS)
+            audio_idle();
         return;
     }
     spins = 0;
     last_poll = ticks;
+    if (stamina && mode == MONITOR && !shutdown_ready && !input_ready(0)) {
+        audio_stop();
+        mode = SILENT;
+        report(OUTPUT_FAIL);
+    }
     if (shutdown_ready)
         panel_sample(armed); /* Keep the normal panel cadence. Release cannot cancel now. */
     else
@@ -1022,6 +1254,28 @@ void step(void)
     }
     if (page == RESULT_PAGE && message == NOTICE_WAV_SAVED && TICKS(result_time) >= 1000)
         show(HOME);
+    /* Voice entry borrows the recording profile. A result dialog can
+     * stay up indefinitely, so defer only the warning in that case. */
+    if (!preferences_service((shutdown_count || page == BUSY_PAGE
+                              || page == VOICE_PAGE
+                             ) ? PREF_DEFER : PREF_NORMAL))
+        settings_warning = 1;
+    if (plug_problem && !shutdown_count && (mode == MONITOR || mode == SILENT) &&
+        (page == HOME || page == MENU_PAGE)) {
+        plug_problem = 0;
+        result(NOTICE_MIC_POWER);
+    }
+    if (phantom_problem && !shutdown_count && (mode == MONITOR || mode == SILENT) &&
+        (page == HOME || page == MENU_PAGE || page == PHANTOM_PAGE ||
+         page == PHANTOM_CONFIRM || page == PHANTOM_WAIT)) {
+        result(phantom_problem == PH_ADC ? NOTICE_PH_ADC : NOTICE_PH_BUS);
+        phantom_problem = PH_OK;
+    }
+    if (settings_warning && page != RESULT_PAGE && !shutdown_count &&
+        (mode == MONITOR || mode == SILENT)) {
+        settings_warning = 0;
+        result(NOTICE_SETTINGS_NOT_SAVED);
+    }
     /* Report a failed read-only scan once per mount, never over an
      * active transport, an unfinished operation or its result. */
     if (scan_state == SCAN_FAILED && !scan_warned && mounted && auto_cleanup &&

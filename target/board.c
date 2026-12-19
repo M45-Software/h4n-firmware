@@ -59,15 +59,16 @@ static Word pll(Word locked)
 }
 void start_timers(void)
 {
-    IO(ADC_CLKCTL) = 0x2f;
+    Word period = stamina ? 31999 : 63999u;
+    IO(ADC_CLKCTL) = stamina ? 0x17 : 0x2f;
     IO(ADC_CLKDIV) = 0x4f00;
     IO(TCR1) = 0x430;
-    IO(PRD1) = 63999;
+    IO(PRD1) = period;
     IO(PRSC1) = 11;
     IO(TCR1) = 0x430;
     IO(TCR1) = 0x20;
     IO(TCR0) = 0x30;
-    IO(PRD0) = 63999;
+    IO(PRD0) = period;
     IO(PRSC0) = 2;
     IO(TCR0) = 0x30;
     IO(TCR0) = 0x430;
@@ -80,6 +81,7 @@ void start_timers(void)
 }
 Word board_init(void)
 {
+    Word clock;
     MASK_IRQ();
     IO(EBSR) = 0x1011;
     IO(GPIO_DATA) = 0xdc;
@@ -91,8 +93,10 @@ Word board_init(void)
     IO(CLKMD) = 0x2802;
     if (!bus_init())
         return 0;
-    IO(CLKMD) = 0x2802;
-    IO(CLKMD) = 0x2812;
+    /* The expander and switch are sampled while still in bypass. */
+    clock = stamina ? 0x2402 : 0x2802;
+    IO(CLKMD) = clock;
+    IO(CLKMD) = clock | 0x10;
     if (!pll(1))
         return 0;
     IO(EBSR) = 0x1011;
@@ -105,7 +109,7 @@ Word board_init(void)
     IO(SDC1) = 0x5958;
     IO(SDC2) = 0x38f;
     IO(SDC3) = 0;
-    IO(SDPER) = 0x400;
+    IO(SDPER) = stamina ? 0x200 : 0x400;
     IO(EGCR) = 0x2a1;
     IO(SDRAM_INIT) = 0;
     IO(DMA_GCR) = 12;

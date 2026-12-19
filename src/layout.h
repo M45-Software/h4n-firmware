@@ -20,6 +20,14 @@
 #define PCM_BASE 0xa00000UL
 #define SLOT_BYTES 0x10000UL
 #define SLOTS 69
+/* First free CE3 page after the relocated LCD slot. Keep every model
+ * pointer within one 64K-word data page, below the ROM overlay. */
+#define MODEL_BASE 0xe60000
+#define MODEL_BYTES 0x20000
+#if PCM_BASE + (SLOTS + 1UL) * SLOT_BYTES > MODEL_BASE || \
+    (MODEL_BASE & 0x1ffffUL) || MODEL_BYTES > 0x20000UL || MODEL_BASE + MODEL_BYTES > 0xff0000UL
+#error Invalid voice model reservation
+#endif
 /* Slot 2 holds metadata, 3..6 hold the live scan bitmap and candidates.
  * Audio keeps 0..1 for file operations and skips straight to slot 7. */
 /* The last 8 KiB of the metadata bank are outside the FAT cache. */

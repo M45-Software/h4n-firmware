@@ -16,6 +16,11 @@ Word nor_program(Word bank, Word offset, Word value);
 
 void preferences_init(void);
 Word preferences_loaded(void);
-Word preferences_save(void);
+/* Request after applying a change. Service on each foreground poll even
+ * if temporary state prevents a save. Shutdown bypasses timing only.
+ * Returns zero only when a write was due and could not be completed. */
+enum { PREF_NORMAL, PREF_DEFER, PREF_SHUTDOWN };
+void preferences_request(void);
+Word preferences_service(Word policy);
 const char *preferences_status(void);
 #endif

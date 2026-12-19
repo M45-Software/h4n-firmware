@@ -2,8 +2,8 @@
 #include "hal.h"
 
 /* Stock panel command 04 03 carries two physical banks and the logical
- * flags. IN1 and IN2 are reversed in the second bank. The recorder drives
- * REC in sync with the display, so clear the panel's own blink mask. */
+ * flags. IN1 and IN2 are reversed in the second bank. The recorder times
+ * REC itself, so clear the panel's own blink mask. */
 Word lights(Word mode_led, Word flags)
 {
     Word p[5];

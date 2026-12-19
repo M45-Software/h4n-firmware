@@ -32,12 +32,11 @@ static void require(int ok, const char *why)
         exit(1);
     }
 }
-static void range(unsigned base, unsigned end)
+static void range(unsigned base, const unsigned char *data, unsigned n)
 {
-    unsigned n = end - base;
     put32(n);
     put32(base);
-    memcpy(out + pos, ram + base, n);
+    memcpy(out + pos, data, n);
     pos += n + (n & 1);
 }
 static void finish(const char *path, const char *header)
@@ -88,6 +87,8 @@ int main(int argc, char **argv)
                                      0x08093000, 0x080c3000, 0x080f4158, 0x0813038f, 0x08140000,
                                      0x08100400, 0x080002a1, 0x08120000};
     unsigned i, j, sections, start, high = 0, bytes, end;
+    const unsigned char *model = NULL;
+    unsigned model_bytes = 0;
     FILE *fp;
     require(argc == 4, "usage: pack firmware.out BOOT_DATA.BIN SYSTEM.BIN");
     fp = fopen(argv[1], "rb");
@@ -108,7 +109,15 @@ int main(int argc, char **argv)
             continue; /* NOLOAD or COPY (debug and attributes) */
         if (!memcmp(s, ".debug", 6) || !memcmp(s, ".symtab", 7))
             continue;
-        require(a == get32(s + 12) && a < sizeof ram && n <= sizeof ram - a, "RAM bounds");
+        require(a == get32(s + 12), "different load and run addresses");
+        if (!memcmp(s, ".voice\0", 7)) {
+            require(!model && a == MODEL_BASE && !(n & 1) && n <= MODEL_BYTES, "voice model layout");
+            require(off && off < bytes && n <= bytes - off, "missing voice model");
+            model = file + off;
+            model_bytes = n;
+            continue;
+        }
+        require(a < sizeof ram && n <= sizeof ram - a, "RAM bounds");
         require((a >= BOOT_BASE && a + n <= DATA_BASE + DATA_SIZE) || a >= CODE_BASE, "reserved memory");
         require(memcmp(s, ".cinit", 6) != 0, "unexpected C runtime initializers");
         for (j = a; j < a + n; j++) {
@@ -129,8 +138,10 @@ int main(int argc, char **argv)
     put32(sizeof setup / sizeof *setup);
     for (i = 0; i < sizeof setup / sizeof *setup; i++)
         put32(setup[i]);
-    range(BOOT_BASE, BOOT_CLEAR_END);
-    range(CODE_BASE, high + (high & 1));
+    range(BOOT_BASE, ram + BOOT_BASE, BOOT_CLEAR_END - BOOT_BASE);
+    range(CODE_BASE, ram + CODE_BASE, high + (high & 1) - CODE_BASE);
+    if (model)
+        range(MODEL_BASE, model, model_bytes);
     put32(0);
     end = pos;
     while ((pos + 20) % 512)

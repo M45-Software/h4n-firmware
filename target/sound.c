@@ -5,8 +5,12 @@
 #define RX DMA_AUDIO_RX
 #define AUX DMA_AUDIO_AUX
 #define ring ((Word *)WORD_ADDRESS(RING_BASE))
-static volatile Word tx_count, rx_count, aux_count, rx_fault, tx_fault;
+static volatile Word tx_count, rx_count, aux_count, rx_fault, aux_fault, tx_fault;
 static Word taken, sent;
+/* R25 in the stock STAMINA MIC path may also affect frame clocks on
+ * some boards. Prove fresh data with the input amps off before capture. */
+enum { ADC_ON, ADC_TEST, ADC_OFF, ADC_UNKNOWN };
+static Word adc_state, probe_start, keep_adc;
 /* The last 8 KiB of the TX ring is free during capture. */
 #define scratch (ring + 3 * RX_WORDS)
 
@@ -32,10 +36,8 @@ ISR void rx_irq(void)
 ISR void rx1_irq(void)
 {
     Word status = IO(DMA_CSR(AUX));
-    if (!four_track)
-        return;
     if (status & DMA_ERRORS)
-        rx_fault = 1;
+        aux_fault = 1;
     if (status & DMA_FRAME) {
         Word section = (IO(DMA_CDA(AUX)) >> 11) & 3;
         Word delta = (section - aux_count) & 3;
@@ -92,49 +94,88 @@ void serial_init(void)
 }
 void audio_monitor(void)
 {
+    Word both = !stamina || four_track;
+    Word mic = both || source == SOURCE_MIC;
+    Word jacks = both || source != SOURCE_MIC;
     clear_words(ring + HALF * 4, RX_WORDS);
     monitor_channels();
-    rx_count = aux_count = rx_fault = taken = 0;
-    IRQ_MONITOR();
+    rx_count = aux_count = rx_fault = aux_fault = taken = 0;
+    if (both)
+        IRQ_MONITOR(0xc210);
+    else if (mic)
+        IRQ_MONITOR(0x4210);
+    else
+        IRQ_MONITOR(0x8210);
+    /* Keep the silent transmit path on McBSP0 for both sources. */
     IO(DMA_CCR(TX)) = 0x13c2;
-    IO(DMA_CCR(RX)) = 0x43c1;
-    IO(DMA_CCR(AUX)) = 0x43c5;
-    IO(MC_SPCR1(MCBSP1)) = 0x4001;
+    if (mic)
+        IO(DMA_CCR(RX)) = 0x43c1;
+    if (jacks) {
+        IO(DMA_CCR(AUX)) = 0x43c5;
+        IO(MC_SPCR1(MCBSP1)) = 0x4001;
+    }
     IO(MC_SPCR2(MCBSP0)) = 1;
-    IO(MC_SPCR1(MCBSP0)) = 0x4001;
+    if (mic)
+        IO(MC_SPCR1(MCBSP0)) = 0x4001;
 }
-/* McBSP0 is the right-first codec stream. In 4-track mode it selects
- * the external pair. The second receiver is modeled left-first. Keep
- * channel normalization here so the encoder sees identical pair layouts. */
+/* Foreground monitor and capture only. ICR.CPUI leaves the peripheral, clock, DMA
+ * and memory domains running. An enabled interrupt wakes IDLE even
+ * with INTM set (SPRU317K, table 13). Defer vectoring across the final
+ * check so a completed section cannot be consumed as a wakeup early. */
+void audio_idle(void)
+{
+    static Word last;
+    Word now = ticks;
+    if (now == last || (IO(TCR0) & 0x410))
+        return;
+    MASK_IRQ();
+    if (ticks == now && (source == SOURCE_MIC ? rx_count : aux_count) == taken) {
+        last = now;
+        IO(IDLE_CONTROL) = 1;
+        /* Allow six cycles for the ICR write to take effect (SPRA078D). */
+        CPU_NOP();
+        CPU_NOP();
+        CPU_NOP();
+        CPU_NOP();
+        CPU_NOP();
+        CPU_NOP();
+        CPU_INSN(" IDLE");
+    }
+    UNMASK_IRQ();
+}
+/* Stock 1.90 routes the built-in
+ * microphones from McBSP0 and the jacks from McBSP1. Both DMA rings
+ * are right-first. Four-track files keep the jacks on tracks 1/2. */
 static void copy_rx(Word *dst, Word section, Word n)
 {
-    const Word *a = ring + (section << 10), *b = a + RX_WORDS;
+    const Word *mic = ring + (section << 10), *jacks = mic + RX_WORDS;
     if (!four_track) {
-        copy_words(dst, a, n * 4);
+        copy_words(dst, source == SOURCE_MIC ? mic : jacks, n * 4);
         return;
     }
     while (n--) {
-        dst[0] = a[0];
-        dst[1] = a[1];
-        dst[2] = a[2];
-        dst[3] = a[3];
-        dst[4] = b[2];
-        dst[5] = b[3];
-        dst[6] = b[0];
-        dst[7] = b[1];
-        a += 4;
-        b += 4;
+        dst[0] = jacks[0];
+        dst[1] = jacks[1];
+        dst[2] = jacks[2];
+        dst[3] = jacks[3];
+        dst[4] = mic[0];
+        dst[5] = mic[1];
+        dst[6] = mic[2];
+        dst[7] = mic[3];
+        mic += 4;
+        jacks += 4;
         dst += 8;
     }
 }
 const Word *audio_rx(Word *lost)
 {
-    Word available = rx_count - taken;
+    Word external = !four_track && source != SOURCE_MIC;
+    Word available = (external ? aux_count : rx_count) - taken;
     if (four_track) {
         Word other = aux_count - taken;
         /* Wait for both interrupts, independent of their arrival order.
          * Never splice the last good pair onto a newer one. */
-        if (rx_fault || (available > other ? available - other : other - available) > 1) {
+        if (rx_fault || aux_fault || (available > other ? available - other : other - available) > 1) {
             if (mode == CAPTURE)
                 fault = RX_FAIL;
             return 0;
@@ -142,17 +183,37 @@ const Word *audio_rx(Word *lost)
         if (other < available)
             available = other;
     }
-    if (!available)
+    /* On a live switch the new receiver's IRQ can lag the old one.
+     * Never interpret that as 65535 queued sections. */
+    if (!available || (available & 0x8000))
         return 0;
-    if (available > 2 || rx_fault) {
+    if (available > 2 || (external ? aux_fault : rx_fault)) {
         *lost = available - 1;
         taken += *lost;
-        rx_fault = 0;
+        if (external)
+            aux_fault = 0;
+        else
+            rx_fault = 0;
     }
     copy_rx(scratch, taken & 3, CHUNK);
-    if ((Word)(rx_count - taken) > 3 || (four_track && (Word)(aux_count - taken) > 3))
+    if ((!external && (Word)(rx_count - taken) > 3) ||
+        ((external || four_track) && (Word)(aux_count - taken) > 3))
         return 0;
     ++taken;
+    /* Discard the initial settling interval as evidence. Only consider
+     * completed sections from the new MIC receiver, never stale peaks. */
+    if (adc_state == ADC_TEST && mode == MONITOR && source == SOURCE_MIC &&
+        taken >= 4 && TICKS(probe_start) >= 32) {
+        Word i, left = 0, right = 0;
+        for (i = 4; i < CHUNK * 4; i += 4) {
+            right |= scratch[i] ^ scratch[0];
+            left |= scratch[i + 2] ^ scratch[2];
+            if (left && right) {
+                adc_state = ADC_OFF;
+                break;
+            }
+        }
+    }
     return scratch;
 }
 /* CDA advances in bytes. Stop at the shorter complete frame count if
@@ -164,9 +225,9 @@ static Word remaining_frames(Word addr)
 Word audio_tail(Word *dst)
 {
     Word n = remaining_frames(IO(DMA_CDA(RX)));
-    if (four_track) {
+    if (four_track || source != SOURCE_MIC) {
         Word other = remaining_frames(IO(DMA_CDA(AUX)));
-        if (other < n)
+        if (!four_track || other < n)
             n = other;
     }
     if (n > CHUNK)
@@ -194,9 +255,31 @@ Word audio_completed(void)
     sent += n;
     return tx_fault ? TX_DMA_ERROR : n;
 }
+/* Match the R25 base written by bus_online(). Preserve the last
+ * acknowledged power state when changing only the rear mic bias. */
+static Word power_base, mic_bias;
 static Word codec(Word reg, Word value)
 {
-    return pair(ADDR_CODEC, (reg << 9) | value);
+    Word data = value;
+    if (reg == 25 && (value == 0xfc || value == 0xc0))
+        data |= mic_bias;
+    if (!pair(ADDR_CODEC, (reg << 9) | data))
+        return 0;
+    if (reg == 25)
+        power_base = value;
+    return 1;
+}
+Word set_mic_bias(Word on)
+{
+    /* Never replay a failed enable on a later route or playback change. */
+    mic_bias = 0;
+    if (on && power_base != 0xfc && power_base != 0xc0)
+        return 0;
+    mic_bias = on ? 2 : 0;
+    if (codec(25, power_base))
+        return 1;
+    mic_bias = 0;
+    return 0;
 }
 static Word both(Word v)
 {
@@ -218,10 +301,12 @@ Word set_rate(Word fmt)
         delay(65535u);
     return divider(fmt);
 }
-static void gain_shift(Word cmd)
+/* Stock D5DFD0 selects one dual analog gain control at a time. */
+enum { MIC_SELECT = 0x40, JACK_SELECT = 0x04 };
+static void gain_shift(Word select, Word cmd)
 {
     Word i, b;
-    IO(GPIO_DATA) &= 0xffbf;
+    IO(GPIO_DATA) &= ~select;
     delay(8);
     for (i = 0; i < 16; i++) {
         IO(MC_PCR(MCBSP1)) &= 0xfffd;
@@ -232,25 +317,81 @@ static void gain_shift(Word cmd)
         delay(8);
         cmd <<= 1;
     }
-    IO(GPIO_DATA) |= 64;
+    IO(GPIO_DATA) |= select;
     IO(MC_PCR(MCBSP1)) = 0x2223;
     delay(8);
 }
-Word set_input(void)
+/* D6397A, table 6D7642, columns 1 and 2 at levels 5, 10, 20 ... 70.
+ * Linking shares a level index. Each wiper still follows its own route. */
+static void jack_gains(Word pins, Word channels)
 {
-    static const Word wiper[] = {33, 70, 136, 185, 216, 233, 244, 250};
-    Word route = four_track ? 3 : source;
-    Word mic = four_track ? gains[0] : gain;
-    Word input = four_track ? gains[3] : gain;
-    Word sel = route ? 0x40 : 0, v = route ? 7 + input * 8 : 23;
-    if (!source || (four_track && mode == SILENT)) {
-        gain_shift(wiper[mic]);
-        gain_shift(0x1000 | wiper[mic]);
-        if (mode == CAPTURE)
-            return 1;
+    static const Word xlr[] = {22, 46, 96, 141, 176, 202, 220, 232};
+    static const Word phone[] = {28, 57, 115, 163, 197, 220, 234, 243};
+    if (channels & 1)
+        gain_shift(JACK_SELECT, (pins & 1 ? xlr : phone)[gains[SOURCE_IN1]]);
+    if (channels & 2)
+        gain_shift(JACK_SELECT, 0x1000 | (pins & 2 ? xlr : phone)[gains[SOURCE_IN2]]);
+}
+
+/* D5E81D/D5E846: high selects XLR. Preserve the power latch and chip
+ * selects. No codec, clock, or DMA reconfiguration during a live take. */
+void route_jacks(Word mask)
+{
+    Word pins, changed;
+    if (mask > 3)
+        return;
+    pins = IO(GPIO_DATA);
+    changed = (pins ^ ~mask) & 3;
+    if (changed) {
+        pins ^= changed;
+        IO(GPIO_DATA) = pins;
+        jack_gains(pins, changed);
     }
-    return codec(32, sel) && codec(33, sel) && codec(24, 0x74) && codec(5, 8) &&
-           codec(0, v | (route == 2 ? 128 : 0)) && codec(1, 256 | v | (route == 1 ? 128 : 0));
+}
+
+static Word input_power(Word state)
+{
+    adc_state = ADC_UNKNOWN;
+    if (!codec(25, state == ADC_ON ? 0xfc : 0xc0))
+        return 0;
+    probe_start = ticks;
+    adc_state = state;
+    return 1;
+}
+/* Foreground only. Keep full power for the rest of this boot if the
+ * probe lost clocks or produced digital silence. Early REC also needs
+ * a known working configuration, without waiting for the test. */
+Word input_ready(Word force)
+{
+    if (adc_state == ADC_UNKNOWN)
+        return input_power(ADC_ON);
+    if (adc_state != ADC_TEST || (!force && TICKS(probe_start) < 96))
+        return 1;
+    if (TICKS(probe_start) >= 96)
+        keep_adc = 1;
+    return input_power(ADC_ON);
+}
+Word set_input(Word routing)
+{
+    static const Word mic[] = {33, 70, 136, 185, 216, 233, 244, 250};
+    /* Stock D7AD82 selects C0 for input 0 in STAMINA, FC for the
+     * jacks. Keep full power for speech, four-track and normal use. */
+    if (routing && mode != CAPTURE) {
+        Word probe = stamina && !keep_adc && !profile && !four_track && source == SOURCE_MIC;
+        if (probe) {
+            if (!input_power(ADC_TEST))
+                return 0;
+        } else if (adc_state != ADC_ON && !input_power(ADC_ON))
+            return 0;
+    }
+    if (source == SOURCE_MIC || (four_track && routing)) {
+        Word code = mic[gains[SOURCE_MIC]];
+        gain_shift(MIC_SELECT, code);
+        gain_shift(MIC_SELECT, 0x1000 | code);
+    }
+    if (source != SOURCE_MIC || (four_track && routing))
+        jack_gains(IO(GPIO_DATA), 3);
+    return 1;
 }
 Word set_volume(void)
 {
@@ -262,6 +403,7 @@ Word set_output(Word on)
     Word v;
     output_on = on;
     if (on) {
+        adc_state = ADC_UNKNOWN;
         if (!codec(24, 0x70) || !both(0x12f) || !codec(40, 0x12f) || !codec(41, 0x12f) ||
             !codec(5, 8) || !codec(26, 0x78) || !codec(25, 0xf0) || !codec(25, 0xf1) ||
             !latch(0x23) || !divider(audio_format) || !codec(26, 0x1f8) || !codec(25, 0xfc) ||
@@ -270,19 +412,25 @@ Word set_output(Word on)
         for (v = 0x130; v <= 0x179; v++)
             if (!both(v))
                 return 0;
-        return codec(25, 0xfc);
+        /* Keep VMID and VREF on. Playback needs neither input PGA nor ADC. */
+        return codec(25, stamina ? 0xc0 : 0xfc);
     }
     codec(5, 8);
     for (v = 0x178; v >= 0x12f; v--)
         if (!both(v))
             break;
-    return codec(5, 8) && codec(26, 0x78) && codec(25, 0xf0) && codec(25, 0xf1) && latch(0x23) &&
-           codec(26, 0) && codec(24, 0x74) && codec(25, 0xfc) && both(0x100) && codec(40, 0x100) &&
-           codec(41, 0x100) && latch(0xa3);
+    if (!codec(5, 8) || !codec(26, 0x78) || !codec(25, 0xf0) || !codec(25, 0xf1) ||
+        !latch(0x23) || !codec(26, 0) || !codec(24, 0x74) || !codec(25, 0xfc))
+        return 0;
+    adc_state = ADC_ON;
+    return both(0x100) && codec(40, 0x100) && codec(41, 0x100) && latch(0xa3);
 }
 void init_wipers(void)
 {
-    gain_shift(0x41ff);
+    power_base = 0xfc;
+    mic_bias = 0;
+    gain_shift(MIC_SELECT, 0x41ff);
+    gain_shift(JACK_SELECT, 0x41ff);
 }
 
 Word audio_gate(Word pause)

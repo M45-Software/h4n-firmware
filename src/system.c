@@ -2,12 +2,13 @@
 #include "system.h"
 #include <string.h>
 volatile Word backlight, checksums, debug_info, four_track, wavpack;
-volatile Word auto_cleanup, keep_pitch, battery_saver;
+volatile Word jack_type[2];
+volatile Word auto_cleanup, keep_pitch, battery_saver, link_inputs, clip_leds;
 volatile Word focus, choice, choice_four, choice_wv;
 volatile Word browser, cursor, count, absent, mounted, unsupported;
 volatile Word volume, output_on, ticks;
-Word alert_minutes;
-Word profile, source, gain, gains[4], battery, battery_adc, power_key;
+Word alert_minutes, contrast, stamina, stamina_position;
+Word profile, source, gains[SOURCE_COUNT], battery, power_key;
 Word sd_status, sd_command, sd_reply, sd_retries;
 U32 sd_lba, last_lba;
 

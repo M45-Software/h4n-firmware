@@ -29,6 +29,7 @@ Word capture_capacity(void)
 }
 Word mode, fault, peak[4], clipped[4], fill, high_water, gaps, part, take;
 Word play_four, audio_format, write_retries;
+Word input_clip_events;
 U32 elapsed, frames, part_limit;
 static Word front, back, in_words, out_words, rx_time, tx_time, tx_index;
 static Word buffered[SLOTS], eof;
@@ -143,8 +144,13 @@ static void publish_peaks(const Word *maxima, Word tracks)
     for (i = 0; i < tracks; ++i) {
         if (maxima[i] > peak[i])
             peak[i] = maxima[i];
-        if (peak[i] >= 32767)
+        /* The LCD holds peaks between paints. Only new full-scale RX
+         * samples can request a flash. No bus I/O in the audio path. */
+        if (maxima[i] >= 32767) {
             clipped[i] = 1;
+            if (mode == MONITOR || mode == CAPTURE)
+                input_clip_events |= 1u << i;
+        }
     }
 }
 static void reset_queue(void)
@@ -154,6 +160,7 @@ static void reset_queue(void)
     elapsed = subsecond = frames = part = 0;
     clear_words(peak, LEN(peak));
     clear_words(clipped, LEN(clipped));
+    input_clip_events = 0;
 }
 static void clock_samples(Word n)
 {
@@ -609,7 +616,8 @@ void monitor(void)
     audio_format = recording_profile();
     clear_words(peak, LEN(peak));
     clear_words(clipped, LEN(clipped));
-    if (!set_rate(audio_format) || !set_input()) {
+    input_clip_events = 0;
+    if (!set_rate(audio_format) || !set_input(1)) {
         fault = OUTPUT_FAIL;
         return;
     }
@@ -638,7 +646,7 @@ static void header(U32 bytes)
  * before the next one, even when the encoder is catching up. */
 static void schedule_checkpoint(void)
 {
-    next_checkpoint = frames + 5UL * rate(profile);
+    next_checkpoint = frames + (stamina ? 30UL : 5UL) * rate(profile);
 }
 static Word start_part(void)
 {
@@ -665,12 +673,18 @@ Word begin_take(void)
     part_limit = active_wv ? 0x3ffff800UL : divide((max - 512) >> 9, w) << 8;
     if (mode != MONITOR)
         monitor();
-    if (mode != MONITOR)
+    if (mode != MONITOR || (stamina && !input_ready(1)))
         return OUTPUT_FAIL;
     if (!start_part()) {
         Word why = full ? NO_SPACE : SD_FAIL;
         close_writer();
         return why;
+    }
+    /* Start the selected STAMINA ring fresh after any power change
+     * and the last blocking file operation. */
+    if (stamina) {
+        audio_stop();
+        audio_monitor();
     }
     rx_time = ticks;
     media_recording(1);
@@ -1098,6 +1112,10 @@ static Word locate(U32 seconds)
         err = open_part(take, i);
         if (err)
             return err;
+        /* Reject before prefetch or codec changes. Details and Verify
+         * can still inspect recordings made in the normal profile. */
+        if (stamina && (active_wv || play_four || audio_format))
+            return STAMINA_LIMIT;
         hz = rate(audio_format);
         whole = divide(frames + carry, hz);
         rest = frames + carry - whole * hz;
@@ -1241,7 +1259,7 @@ void end_playback(void)
     if (output_on)
         set_output(0);
 }
-static Word capture_batch(void)
+Word capture_batch(void)
 {
     return active_wv ? (WV_FRAMES / CHUNK) * FRAME_WORDS(audio_format) : BURST;
 }

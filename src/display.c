@@ -295,6 +295,30 @@ static void folder_label(Word y, Word end)
     fit_title(name,disk.folder,end-68);
     right(y, end, name, NORMAL);
 }
+static const char *voltage(Word level)
+{
+    return level == PH_OFF ? "Off" : level == PH_24 ? "24V" : level == PH_48 ? "48V" : "Check!";
+}
+static void phantom_page(void)
+{
+    Word i;
+    title(title_phantom);
+    if (page == PHANTOM_PAGE) {
+        right(2, RIGHT, voltage(phantom), NORMAL);
+        for (i = PH_OFF; i <= PH_48; ++i)
+            label(17 + 12 * i, LEFT + 3, voltage(i), NORMAL);
+        highlight(15 + 12 * phantom_choice, LEFT, 11);
+        actions(phantom_choice ? "NEXT" : "OFF");
+    } else if (page == PHANTOM_CONFIRM) {
+        center(17, "Both XLR inputs", NORMAL);
+        center(29, voltage(phantom_choice), BOLD);
+        hint_at(FOOT_Y, LEFT, CAP_REC, "ON");
+        right_hint(FOOT_Y, CAP_MENU, "CANCEL");
+    } else {
+        center(24, "Checking inputs", NORMAL);
+        single_hint(CAP_MENU, "CANCEL");
+    }
+}
 static void menu(void)
 {
     Word i;
@@ -319,7 +343,7 @@ static void menu(void)
         actions(0);
     } else {
         Word top = nav.index >= 4 ? nav.index - 3 : 0;
-        label(1, LEFT, nav.screen == MAIN_MENU ? "Menu" : title_settings, BOLD);
+        label(1, LEFT, nav.title, BOLD);
         for (i = 0; i < 4 && i + top < nav.length; i++) {
             const MenuItem *item = &nav.items[i + top];
             Word y = LIST_Y + PITCH * i;
@@ -327,13 +351,27 @@ static void menu(void)
             Word edit = i + top == nav.index ? nav.edit_value : 0;
             if (item->action == EDIT_LIGHT) {
                 static const char names[LIGHT_COUNT][4] = {"Off", "On", "30s", "1m", "5m", "15m"};
-                right(y, RIGHT - 2, names[edit ? edit - 1 : backlight], NORMAL);
-            } else if (item->action == EDIT_ALERT) {
-                Word mins = edit ? edit : alert_minutes;
+                /* Show the effective limit, but edit the saved preference. */
+                right(y, RIGHT - 2, edit ? names[edit - 1] :
+                      stamina && backlight ? "10s" : names[backlight], NORMAL);
+            } else if (item->action == EDIT_CLIP) {
+                static const char names[CLIP_COUNT][9] = {"Off", "Channel", "All LEDs"};
+                right(y, RIGHT - 2, names[edit ? edit - 1 : clip_leds], NORMAL);
+            } else if (item->action == EDIT_JACK) {
+                static const char names[JACK_COUNT][10] = {"Auto", "Balanced", "1/4 Phone"};
+                right(y, RIGHT - 2, names[edit ? edit - 1 : *item->setting], NORMAL);
+            } else if (item->action == EDIT_ALERT || item->action == EDIT_CONTRAST) {
+                Word level = item->action == EDIT_CONTRAST;
                 char value[] = "00 min";
-                right(y, RIGHT - 2, decimal_field(value, 2, mins), NORMAL);
-            } else if (item->toggle)
-                right(y, RIGHT - 2, *item->toggle ? "On" : "Off", NORMAL);
+                if (level)
+                    value[2] = 0;
+                right(y, RIGHT - 2, decimal_field(value, 2, edit ? edit : level ? contrast : alert_minutes), NORMAL);
+            } else if (item->action == OPEN_PHANTOM)
+                right(y, RIGHT - 2, voltage(phantom), NORMAL);
+            else if (item->action == OPEN_PLUG)
+                right(y, RIGHT - 2, plug_power == PLUG_UNKNOWN ? "Power ?" : plug_power ? "Power on" : "Power off", NORMAL);
+            else if (item->setting)
+                right(y, RIGHT - 2, *item->setting ? "On" : "Off", NORMAL);
             else {
                 right(y, RIGHT - 2, ">", NORMAL);
                 if (item->action == OPEN_FORMATS)
@@ -343,11 +381,15 @@ static void menu(void)
             }
         }
         /* Eight rows including descenders and a clear pixel on each side. */
-        highlight(LIST_Y - 1 + PITCH * (nav.index - top), nav.edit_value ? 82 : LEFT, PITCH);
-        if (nav.items[nav.index].action == EDIT_ALERT || nav.items[nav.index].action == EDIT_LIGHT)
+        Word edit_x = nav.items[nav.index].action == EDIT_JACK ? 70 :
+                      nav.items[nav.index].action == EDIT_CLIP ? 80 : 82;
+        highlight(LIST_Y - 1 + PITCH * (nav.index - top), nav.edit_value ? edit_x : LEFT, PITCH);
+        if (nav.items[nav.index].action >= EDIT_ALERT && nav.items[nav.index].action <= EDIT_JACK)
             edit_actions(nav.edit_value);
+        else if (nav.items[nav.index].action == OPEN_PLUG)
+            actions(plug_power ? "OFF" : "NEXT");
         else
-            actions(nav.items[nav.index].toggle ? "SET" : "OPEN");
+            actions(nav.items[nav.index].setting ? "SET" : "OPEN");
     }
 }
 static void speed_label(Word y, Word tenths, Word per_minute)
@@ -483,7 +525,7 @@ static void card_page(void)
     }
 }
 /* The original 96-pixel scale has two columns per dB, from -48 to 0. */
-static void meter(Word i, Word update, Word four)
+static void meter(Word i, Word update, Word four, Word offset)
 {
     static const Word levels[] = {
         146, 164, 184, 207, 232, 260, 292, 328, 368, 413, 463, 519,
@@ -493,8 +535,6 @@ static void meter(Word i, Word update, Word four)
     };
     static const char *const tracks[] = {"1", "2", "3", "4"};
     Word k = 0, x, y = 10 + i * (four ? 6 : 8);
-    /* Playback meters follow the stereo file, regardless of the live input. */
-    Word paired = source == 0 || source == 3 || mode == LISTEN || mode == PAUSED;
     if (update) {
         while (k < LEN(levels) && peak[i] >= levels[k])
             ++k;
@@ -509,28 +549,92 @@ static void meter(Word i, Word update, Word four)
         } else if (TICKS(hold_time[i]) >= 2000 && hold[i])
             --hold[i];
     }
-    label(y, LEFT, four || !paired ? tracks[i] : (i ? "R" : "L"), SMALL);
+    label(y, LEFT, four ? tracks[i] : (i ? "R" : "L"), SMALL);
     for (x = 0; x < 2 * width[i]; x++)
-        column(y, 16 + x, 31);
+        column(y, 16 - offset + x, 31);
     if (hold[i])
-        column(y, 15 + 2 * hold[i], 31);
-    column(y, 112, clipped[i] ? 31 : 17);
-    column(y, 113, clipped[i] ? 31 : 17);
+        column(y, 15 - offset + 2 * hold[i], 31);
+    column(y, 112 - offset, clipped[i] ? 31 : 17);
+    column(y, 113 - offset, clipped[i] ? 31 : 17);
 }
-static void scale(Word four)
+static void scale(Word four, Word offset)
 {
     Word x, y = four ? 34 : 24;
     for (x = 16; x <= 112; x += 12) {
         if (!four)
-            lcd_frame[2][x] |= 1;
-        column(y, x, x == 16 || x >= 88 || x == 64 ? 3 : 1);
+            lcd_frame[2][x - offset] |= 1;
+        column(y, x - offset, x == 16 || x >= 88 || x == 64 ? 3 : 1);
     }
     y += 3;
-    label(y, 11, "-48", SMALL);
-    label(y, 59, "-24", SMALL);
-    label(y, 83, "-12", SMALL);
-    label(y, 97, "-6", SMALL);
-    label(y, 111, "0", SMALL);
+    label(y, 11 - offset, "-48", SMALL);
+    label(y, 59 - offset, "-24", SMALL);
+    label(y, 83 - offset, "-12", SMALL);
+    label(y, 97 - offset, "-6", SMALL);
+    label(y, 111 - offset, "0", SMALL);
+}
+/* Join the centers of a meter pair, leaving a clear column at each end.
+ * The input labels shift the scale left, narrowing the label gutter. */
+static void meter_bracket(Word x, Word y, Word four, Word width)
+{
+    Word i;
+    for (i = 0; i < width; ++i) {
+        column(y, x + i, 1);
+        column(y + (four ? 6 : 8), x + i, 1);
+    }
+    column(y, x + width - 1, four ? 0x7f : 0x1ff);
+}
+static void voltage_mark(Word y, Word x)
+{
+    label(y, x, phantom == PH_24 ? "24" : "48", SMALL);
+    column(y, x + 8, 15);
+    column(y, x + 9, 16);
+    column(y, x + 10, 15);
+}
+
+/* XLR identifies the default input path, including an empty socket.
+ * Each jack has just one switch for the quarter-inch plug. */
+static void input_marks(Word four, Word external, Word rear)
+{
+    static const Word quarter[] = {2,31,0,16,12,3,0,7,4,31,0,3,0,3};
+    static const Word xlr[] = {27,4,27,0,31,16,16,0,31,5,13,18};
+    Word i, x, routes = jack_routes();
+    if (rear) {
+        static const Word ext[] = {31,21,17,0,27,4,27,0,1,31,1};
+        Word y = four ? 25 : phantom || phantom_problem ? 18 : 14;
+        meter_bracket(111, four ? 24 : 12, four, 3);
+        column(y + 2, 114, 1);
+        for (x = 0; x < LEN(ext); ++x)
+            column(y, 116 + x, ext[x]);
+    }
+    if (phantom == PH_UNKNOWN || phantom_problem) {
+        label(four ? 13 : rear ? 10 : 14, 118, "P!", SMALL);
+        return;
+    }
+    if (!external) {
+        if (phantom)
+            voltage_mark(four ? 19 : rear ? 10 : 14, 116);
+        return;
+    }
+    if (phantom && !(jack_mask | routes)) {
+        /* Both sockets share one supply. */
+        meter_bracket(111, 12, four, 3);
+        column(four ? 15 : 16, 114, 1);
+        voltage_mark(four ? 13 : 14, 116);
+        return;
+    }
+    for (i = 0; i < 2; ++i) {
+        Word y = 10 + i * (four ? 6 : 8);
+        if (jack_mask == ADC_INVALID && jack_type[i] == JACK_AUTO)
+            continue;
+        if (routes & (1u << i)) {
+            for (x = 0; x < LEN(quarter); ++x)
+                column(y, 112 + x, quarter[x]);
+        } else if (phantom && !(jack_mask & (1u << i)))
+            voltage_mark(y, 113);
+        else
+            for (x = 0; x < LEN(xlr); ++x)
+                column(y, 113 + x, xlr[x]);
+    }
 }
 static void clock_digit(Word x, Word digit)
 {
@@ -685,13 +789,15 @@ static void power_hint(void)
 }
 static void level_dialog(void)
 {
-    static const char *const input[] = {"Mic gain", "Gain 1", "Gain 2", "Gain 1+2"};
-    static const char *const mic[] = {"5", "10", "20", "30", "40", "50", "60", "70"};
-    static const char *const ext[] = {"-12 dB", "-6 dB", "0 dB", "+6 dB", "+12 dB", "+18 dB", "+24 dB", "+30 dB"};
+    static const char *const levels[] = {"5", "10", "20", "30", "40", "50", "60", "70"};
     Word y = overlay_box();
     Word i, x, steps, active, pitch;
     const char *name, *value;
     char digits[3];
+    if (level_overlay == LEVEL_INPUT_ERROR) {
+        label(y + 10, 12, "Input error", BOLD);
+        return;
+    }
     if (level_overlay == LEVEL_VOLUME) {
         Word v = volume;
         name = "Volume";
@@ -701,8 +807,10 @@ static void level_dialog(void)
         active = v;
         pitch = 3;
     } else {
-        name = four_track && !source ? "Gain 3+4" : input[source];
-        value = source ? ext[gain] : mic[gain];
+        Word gain = gains[source];
+        name = !source ? (four_track ? "Gain 3+4" : "Mic gain") :
+               link_inputs ? "Gain 1+2" : source == SOURCE_IN1 ? "Gain 1" : "Gain 2";
+        value = levels[gain];
         steps = 8;
         active = gain + 1;
         pitch = 12;
@@ -734,6 +842,10 @@ static void home(void)
     Word four = four_meters();
     Word high = mode == CAPTURE && fill >= capture_capacity() / 2;
     Word playing = mode == LISTEN || mode == PAUSED;
+    /* Reserve the same gutter for all live jack states, even during debounce. */
+    Word rear = !playing && ext_mic && (four || source == SOURCE_MIC);
+    Word external = !playing && (four || source != SOURCE_MIC);
+    Word offset = external || rear ? 4 : 0;
     Word show_buffer = debug_info && (playing || (mode == CAPTURE && buffer_percent > 10));
     Word fmt = playing ? audio_format : recording_profile();
     Word type = playing ? active_wv : wavpack;
@@ -761,9 +873,11 @@ static void home(void)
         else if (play_speed && playing) {
             static const char *const speeds[] = {"1X", "1.25X", "1.5X", "1.75X", "2X", "0.5X"};
             label(1, 51, speeds[play_speed], SMALL);
-        } else if (!four && type)
+        } else if (stamina && !playing)
+            label(1, 44, NOTICE_STAMINA, SMALL);
+        else if (!four && type)
             label(1, 51, type == WV_LOSSY ? "LOSSY" : "WV", SMALL);
-        right(0, type == WV_LOSSY ? 109 : 107, format_name(fmt), NORMAL);
+        right(0, (type == WV_LOSSY || stamina) ? 109 : 107, format_name(fmt), NORMAL);
         if (battery == POWER_ADAPTER)
             ICON(0, 111, plug);
         else if (battery || !(ticks & 512)) {
@@ -804,11 +918,22 @@ static void home(void)
     }
     rule(8);
     for (i = 0; i < (four ? 4 : 2); ++i)
-        meter(i, update, four);
+        meter(i, update, four, offset);
+    /* Only live input gains are paired. In 4CH, MIC is always 3+4,
+     * regardless of which gain the user is currently adjusting. */
+    if (!playing) {
+        Word w = offset ? 2 : 3;
+        if ((!four && source == SOURCE_MIC) || link_inputs)
+            meter_bracket(9, 12, four, w);
+        if (four)
+            meter_bracket(9, 24, four, w);
+    }
+    if (offset || phantom || phantom_problem)
+        input_marks(four, external, rear);
     if (update)
         last_meter = ticks;
     if (!four || absent || (mounted && !high && !show_buffer))
-        scale(four);
+        scale(four, offset);
     if (absent) {
         /* Start visible, then blink on the existing home refresh. */
         if (!no_card_active) {
@@ -914,6 +1039,19 @@ static void notice(void)
     const char *second = message;
     while (*second && *second != '\n')
         ++second;
+    if (message == NOTICE_PH_ADC || message == NOTICE_PH_BUS) {
+        title(title_phantom);
+        center(17, phantom == PH_UNKNOWN ? "Check power!" : "Power off", BOLD);
+        center(32, message == NOTICE_PH_ADC ? NOTICE_PH_ADC : "Control failed", NORMAL);
+        return;
+    }
+    if (message == NOTICE_STAMINA) {
+        title(message);
+        center(15, "Stereo WAV 44.1/16", BOLD);
+        center(29, "Checksums off", NORMAL);
+        center(39, "Restart with STAMINA off", NORMAL);
+        return;
+    }
     if (message == NOTICE_UNSUPPORTED_FORMAT) {
         title(message);
         center(16, "FAT32 required", BOLD);
@@ -1341,6 +1479,18 @@ void paint(void)
         case HOME:
             home();
             break;
+        case PLUG_CONFIRM:
+            title(title_rear);
+            center(17, "Plug-in power", BOLD);
+            center(30, "Turn power on?", NORMAL);
+            hint_at(FOOT_Y, LEFT, CAP_REC, "ON");
+            right_hint(FOOT_Y, CAP_MENU, "CANCEL");
+            break;
+        case PHANTOM_PAGE:
+        case PHANTOM_CONFIRM:
+        case PHANTOM_WAIT:
+            phantom_page();
+            break;
         case MENU_PAGE:
             menu();
             break;
@@ -1390,9 +1540,13 @@ void paint(void)
             single_hint(CAP_MENU, "DISMISS");
             break;
         }
-    if (page == HOME && mode == CAPTURE && power_key)
+    if (page == HOME && mode == CAPTURE && (power_key || level_overlay == LEVEL_STOP_FIRST))
         power_hint();
-    else if (level_overlay && !shutdown_count)
+    else if (stamina_hint && !shutdown_count) {
+        Word y = overlay_box();
+        center(y + 5, "STAMINA MODE", BOLD);
+        center(y + 16, "Power off/on to apply", NORMAL);
+    } else if (level_overlay && !shutdown_count)
         level_dialog();
     if (unlock_hint && !panel_warning && page != HOME) {
         for (i = 0; i < 128; i++) {

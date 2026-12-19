@@ -7,21 +7,27 @@ MEMORY {
   DATA: origin=DATA_BASE, length=DATA_SIZE
   /* Standalone boot has no resident launcher between audio DMA and code. */
   FAST: origin=RING_BASE+RING_SIZE, length=CODE_BASE-(RING_BASE+RING_SIZE)
-#ifdef WITH_SPEECH
-  CODE: origin=CODE_BASE, length=0x2bea0-CODE_BASE
-  MODEL: origin=0x2bea0, length=0x40000-0x2bea0
-#else
   CODE: origin=CODE_BASE, length=CODE_SIZE
+#ifdef WITH_SPEECH
+  MODEL: origin=MODEL_BASE, length=MODEL_BYTES
 #endif
 }
 SECTIONS {
-  .boot > START
+  /* Keep entry at BOOT_BASE. Use the tail after its halt loop for two
+   * small routines. The linker bounds START below the vectors. */
+  .boot : {
+    start.obj(.boot)
+    player.obj(.text) leds.obj(.text)
+  } > START
   vectors > INTS
-  /* The indexes and card signature are initialized on mount. */
+  /* Mount initializes the indexes and card signature. Sector scratch is filled on demand. */
   .media_index : {} > INDEX, type = NOLOAD
-  /* The lower boot segment is executable. Keep the V27 model in place
-   * and put verification, checksums and card code below the stack. */
-  .verify_text : { verify.obj(.text) checksum.obj(.text) audio_io.obj(.text) format.obj(.text) system.obj(.text) wav.obj(.text) } > DATA
+  /* The lower boot segment holds executable code below the stack. */
+  .verify_text : { verify.obj(.text) card.obj(.text) checksum.obj(.text) audio_io.obj(.text) system.obj(.text) wav.obj(.text) packed.obj(.text) } > DATA
+  /* Keep the small, hot lookup tables on chip in one data page. */
+#ifdef WITH_SPEECH
+  .voice_tables > CODE
+#endif
   .text > CODE
   .const > DATA
   .switch > DATA
@@ -41,6 +47,5 @@ SECTIONS {
   .voice_fast : {} > FAST, type = NOLOAD
 #ifdef WITH_SPEECH
   .voice > MODEL
-  .voice_tables > MODEL
 #endif
 }

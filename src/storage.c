@@ -5,11 +5,18 @@
 #include <string.h>
 #include "entry.h"
 Media disk;
-Word io_error, full, cancelled, block[SECTOR];
+Word io_error, full, cancelled;
+/* Shared sector scratch. Like buf, every user fills it before reading. */
+#pragma DATA_SECTION(block, ".media_index")
+#pragma DATA_ALIGN(block, 2)
+Word block[SECTOR];
 static U32 fat, data, fat_size, info, backup_info, boot_lba, boot_hash;
 /* A 512-byte FAT32 sector holds 128 four-byte links. */
 enum { FAT_SHIFT = 7, FAT_ENTRIES = 1 << FAT_SHIFT };
-static Word copies, shift, buf[SECTOR], dirty;
+static Word copies, shift, dirty;
+/* Metadata sector scratch is read from the card or cleared before use. */
+#pragma DATA_SECTION(buf, ".media_index")
+static Word buf[SECTOR];
 /* Filled at mount, used only for card identity checks. */
 #pragma DATA_SECTION(signature, ".media_index")
 static Word signature[SECTOR];

@@ -13,7 +13,11 @@ static U32 boot, first_fat, fat_length, span, base, foreground;
 static U32 recent[RECENT];
 static Word hand, recording;
 enum { EMPTY, PRIMARY, MATCHED };
-static Word wide, retain, pages, single[SECTOR], *line;
+static Word wide, retain, pages, *line;
+/* Like the metadata buffer, filled before use. */
+#pragma DATA_SECTION(single, ".media_index")
+#pragma DATA_ALIGN(single, 2)
+static Word single[SECTOR];
 static Word scratch, *tag;
 static Word *tags(void) { return slot(2) + 3584; }
 static Word *recent_page(Word i) { return slot(2) + 4096 + (2 * BURST_FAT + i) * SECTOR; }

@@ -11,7 +11,7 @@ typedef struct {
 } VoiceEntry;
 extern VoiceEntry voice;
 void voice_open(Word creating);
-void voice_close(void);
+void voice_close(Word resume);
 void voice_rx(const Word *samples, Word lost);
 Word voice_process(void);
 Word voice_processing(void);

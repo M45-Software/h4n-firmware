@@ -19,9 +19,9 @@
 #define IRQ_TIMER_ONLY() CPU_INSN(" MOV #0x10, mmap(@IER0)")
 #define IRQ_BUS_ENABLE() CPU_INSN(" MOV #0x10, mmap(@IER1)")
 #define IRQ_BUS_ACK() CPU_INSN(" MOV #0x10, mmap(@IFR1)")
-#define IRQ_MONITOR() do { \
+#define IRQ_MONITOR(mask) do { \
     CPU_INSN(" MOV #0xc200, mmap(@IFR0)"); \
-    CPU_INSN(" MOV #0xc210, mmap(@IER0)"); \
+    CPU_INSN(" MOV #" #mask ", mmap(@IER0)"); \
 } while (0)
 #define IRQ_PLAYBACK() do { \
     CPU_INSN(" MOV #0x200, mmap(@IFR0)"); \

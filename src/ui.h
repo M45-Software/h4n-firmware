@@ -20,10 +20,14 @@ enum {
     RESULT_PAGE,
     BUSY_PAGE,
     VOICE_PAGE,
+    PHANTOM_PAGE,
+    PHANTOM_CONFIRM,
+    PLUG_CONFIRM,
+    PHANTOM_WAIT,
     PAGE_COUNT
 };
 extern Word page, debug_page, shutdown_count, buffer_percent, checking, mount_pending, mount_attempts;
-enum { LEVEL_NONE, LEVEL_GAIN, LEVEL_VOLUME };
+enum { LEVEL_NONE, LEVEL_GAIN, LEVEL_VOLUME, LEVEL_INPUT_ERROR, LEVEL_STOP_FIRST };
 enum { PANEL_HEALTHY, PANEL_KEYS_MISSING, PANEL_GPIO_MISSING };
 enum { WAIT_PAINT, WAIT_FLUSH, WAIT_RELEASE, SAVE_READY };
 enum { FLASH_LIGHT = 2, LIGHT_UNKNOWN, LIGHT_DEFAULT };
@@ -39,11 +43,12 @@ static inline Word editor_dialog(void)
            !voice.finishing && !voice.accepted && !voice.draft;
 }
 extern Word panel_warning, panel_phase, redraw, acknowledged;
-extern Word controls_locked, unlock_hint, last_detect;
+enum { SWITCH_HIDDEN, SWITCH_PENDING, SWITCH_VISIBLE };
+extern Word controls_locked, unlock_hint, last_detect, stamina_hint;
 Word panel_sample(Word armed);
 void panel_transition(void);
 Word panel_present(void);
-extern Word record_led, progress_number;
+extern Word clip_light, record_led, progress_number;
 typedef struct {
     Word current, passed, failed, missing;
 } VerifyBatch;
@@ -59,6 +64,22 @@ static inline Word *verify_results(void) { return slot(1) + 16384; }
 #undef H4N_NOTICE
 extern const char *message;
 extern const char formatting[], saving_wav[], loading_wav[], verifying_wav[];
+enum { PLUG_OFF, PLUG_ON, PLUG_UNKNOWN };
+extern Word ext_mic, plug_power, plug_problem;
+void plug_off(void);
+void plug_on(void);
+extern Word phantom, phantom_choice;
+enum { PH_OK, PH_ADC, PH_BUS };
+extern Word phantom_problem;
+/* Bits 0/1 identify the unbalanced inputs after debounce. */
+extern Word jack_mask; /* ADC_INVALID if the detector state is unknown. */
+Word jack_routes(void);
+void apply_jacks(void);
+void phantom_reset(void);
+void phantom_watch(void);
+void phantom_begin(void);
+Word phantom_ready(void);
+void phantom_off(void);
 void paint(void);
 void refresh(void);
 Word flush_pages(void);

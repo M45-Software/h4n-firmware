@@ -20,12 +20,15 @@ enum {
     MEMORY_FAIL,
     RX_FAIL,
     VERIFIED,
-    TEST_EXISTS
+    TEST_EXISTS,
+    STAMINA_LIMIT
 };
 /* Playback reserves three more slots for rendered audio, stretch and WV I/O. */
 enum { PLAY_SLOTS = SLOTS - SCAN_SLOTS - 3 };
 extern Word mode, fault, peak[4], clipped[4], fill, high_water, gaps, part, take;
+extern Word input_clip_events;
 Word capture_capacity(void);
+Word capture_batch(void);
 Word scan_ready(void);
 extern Word active_wv, wv_pending, time_alert_armed;
 extern Word play_four, audio_format, write_retries;
