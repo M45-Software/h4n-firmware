@@ -40,85 +40,12 @@ Use Linux, GNU Make 4.3+, a C99 host compiler, coreutils and TI C5500 Code Gener
 make TI_CGT=/path/to/ti-cgt-c5500
 ```
 
-The default build writes both images to `build/manual/`. It keeps wheel editing and omits speech prompts and recognition. **Menu → Help** shows **0.6.89**.
+The default build uses the [V27 voice model](assets/v27.dat) and writes both images to `build/v27/`. Run `make check` with the same `TI_CGT` setting to compare them byte for byte with the downloads.
 
-The two downloads include the V27 model. To reproduce them in `build/v27/` and compare both files byte for byte, supply the separate model locally. The source tree omits that data file.
+For wheel-only folder editing, set `VOICE_MODEL=` on the make command line or leave out `assets/v27.dat`. This builds **0.6.89** in `build/manual/` with speech recognition and its menu prompts disabled.
 
-```sh
-make check TI_CGT=/path/to/ti-cgt-c5500 VOICE_MODEL=/path/to/v27.dat
-```
+## License
 
-<details>
-<summary>MIT license and third-party notices</summary>
+The [MIT License](LICENSE) covers our source code, firmware, artwork, documentation, screenshots and [V27 voice model](assets/v27.dat). The model includes speaker-specific pronunciation templates for 38 symbols, classifier weights and lookup tables. It contains no audio recordings.
 
-```text
-MIT License
-
-Copyright (c) 2026 Distortions81
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-Victoria Medium by usr_share (assets/victoria.pbm)
-CC0 1.0 Universal https://creativecommons.org/publicdomain/zero/1.0/
-Font license and source collection https://github.com/olikraus/u8g2/wiki/fntgrpopengameart
-Source https://github.com/olikraus/u8g2/blob/8dfee1cedef1c576f8a28fa6333fc84608cb9b60/tools/font/bdf/VictoriaMedium-8.bdf
-The LCD subset uses seven-pixel capitals with one row for descenders.
-Blank side bearings are trimmed.
-
-Texas Instruments C5500 Code Generation Tools 4.4.1
-Runtime support routines linked into the hardware image from rts55x.lib
-
-Copyright (c) 1997-2012 Texas Instruments Incorporated
-Copyright (c) 2002-2012 Texas Instruments Incorporated
-Copyright (c) 2007-2012 Texas Instruments Incorporated
-Copyright (c) 1993-2012 Texas Instruments Incorporated
-http://www.ti.com/
-
- Redistribution and  use in source  and binary forms, with  or without
- modification,  are permitted provided  that the  following conditions
- are met:
-
-    Redistributions  of source  code must  retain the  above copyright
-    notice, this list of conditions and the following disclaimer.
-
-    Redistributions in binary form  must reproduce the above copyright
-    notice, this  list of conditions  and the following  disclaimer in
-    the  documentation  and/or   other  materials  provided  with  the
-    distribution.
-
-    Neither the  name of Texas Instruments Incorporated  nor the names
-    of its  contributors may  be used to  endorse or  promote products
-    derived  from   this  software  without   specific  prior  written
-    permission.
-
- THIS SOFTWARE  IS PROVIDED BY THE COPYRIGHT  HOLDERS AND CONTRIBUTORS
- "AS IS"  AND ANY  EXPRESS OR IMPLIED  WARRANTIES, INCLUDING,  BUT NOT
- LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
- A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT
- OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
- SPECIAL,  EXEMPLARY,  OR CONSEQUENTIAL  DAMAGES  (INCLUDING, BUT  NOT
- LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
- DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
- THEORY OF  LIABILITY, WHETHER IN CONTRACT, STRICT  LIABILITY, OR TORT
- (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
- OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-```
-
-</details>
+The Victoria Medium font and TI runtime retain their own terms. Include the [third-party notices](THIRD_PARTY_NOTICES.txt) and [license](LICENSE) when redistributing the firmware.

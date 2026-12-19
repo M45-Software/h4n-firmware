@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Original Zoom H4n, 0.6.89
 TI_CGT ?= /opt/ti/ti-cgt-c5500_4.4.1
+VOICE_MODEL ?= $(wildcard assets/v27.dat)
 TI := $(abspath $(TI_CGT))
 export PATH := $(TI)/bin:$(PATH)
 HOST_FLAGS := -std=c99 -Wall -Wextra -Werror -pedantic -Isrc -O2
