@@ -70,7 +70,7 @@ The alkaline estimates use [Duracell Coppertop AA discharge curves](https://data
 
 ## Four-channel power draw
 
-In a separate test, our H4n drew **305 mA** while recording four channels at 96 kHz and 24 bits with the backlight on and one mic using **48 V phantom power**. The recorder's input voltage is unconfirmed.
+With **STAMINA off**, our H4n drew **305 mA** while recording four channels at 96 kHz and 24 bits with the backlight on and one mic using **48 V phantom power**. The recorder's input voltage is unconfirmed.
 
 ## Build
 
