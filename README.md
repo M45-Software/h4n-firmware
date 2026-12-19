@@ -55,11 +55,11 @@ This runs from RAM. Power on normally next time to use the installed firmware. S
 
 | STAMINA | Recording format | 48 V phantom load | Total at 3 V | Alkaline AA | Rechargeable NiMH | Disposable lithium |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| **Off** | 4 channels, 96 kHz, 24-bit | One mic, backlight on | 305 mA | 4.5 h | 5 h | 9 h |
 | **On** | Stereo, 44.1 kHz, 16-bit | Off | 126 mA | 14 h | 12.5 h | 22 h |
 | **On** | Stereo, 44.1 kHz, 16-bit | On, empty sockets | 138 mA | 13 h | 11.5 h | 20.5 h |
 | **On** | Stereo, 44.1 kHz, 16-bit | One mic, average use | 175 mA | 10 h | 9 h | 16 h |
 | **On** | Stereo, 44.1 kHz, 16-bit | Two mics, average use | 212 mA | 8 h | 7.5 h | 13 h |
+| **Off** | 4 channels, 96 kHz, 24-bit | One mic, backlight on | 305 mA | 4.5 h | 5 h | 9 h |
 | **On** | Stereo, 44.1 kHz, 16-bit | One mic, P48 maximum | 314 mA | 4.5 h | 5 h | 9 h |
 | **On** | Stereo, 44.1 kHz, 16-bit | Two mics, P48 maximum | 502 mA | 2 h | 3 h | 5.5 h |
 
