@@ -1111,15 +1111,22 @@ Word mount_card(void)
     if (disk.available == MAX32) {
         U32 c;
         disk.available = 0;
+        progress_begin(disk.clusters);
         for (c = 2; valid(c); c++) {
             if (!link_of(c)) {
                 if (!disk.available)
                     disk.next = c;
                 ++disk.available;
             }
-            if (!(c & 255))
-                progress();
+            /* IDs start at 2, so cluster 257 completes the first group. */
+            if ((c & 255) == 1)
+                progress_advance(256);
             if (io_error || cancelled)
+                return 0;
+        }
+        if (disk.clusters & 255) {
+            progress_advance((Word)(disk.clusters & 255));
+            if (cancelled)
                 return 0;
         }
     }

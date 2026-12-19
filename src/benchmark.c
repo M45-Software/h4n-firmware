@@ -13,6 +13,10 @@ static Word pass(Reader *r, Word reading)
     CardRate *rate = &card_rate[reading];
     Word i, *p = slot(0);
     U32 ms = 0;
+    /* Each direction gets a fresh scale, outside the timed transfers. */
+    message = reading ? "Reading" : "Writing";
+    progress_begin(PAYLOAD);
+    redraw = 1;
     rate->slowest = rate->tenths = 0;
     for (i = 0; i < REQUESTS; ++i) {
         Word start, took;
@@ -58,7 +62,6 @@ Word benchmark(void)
         return MEMORY_FAIL;
     if (disk.available == MAX32 || disk.available * disk.spc < PAYLOAD + 1UL)
         return NO_SPACE;
-    progress_begin(2UL * PAYLOAD);
     if (find_file(scratch, &created))
         return TEST_EXISTS;
     if (io_error)
@@ -78,7 +81,6 @@ Word benchmark(void)
             goto failed;
         return err;
     }
-    message = "Writing";
     err = pass(&r, 0);
     /* A cancelled or short write still owns a partial chain. Publish it
      * before detaching so normal cleanup can release all allocated runs. */
@@ -91,7 +93,6 @@ Word benchmark(void)
     created = r.file;
     close_writer();
     if (!err) {
-        message = "Reading";
         if (!read_open(&r, scratch) || !skip_sectors(&r, 1))
             err = cancelled ? CANCELLED : SD_FAIL;
         else

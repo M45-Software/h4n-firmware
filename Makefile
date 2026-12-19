@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Original Zoom H4n, 0.6.114
+# Original Zoom H4n, 0.6.119
 TI_CGT ?= /opt/ti/ti-cgt-c5500_4.4.1
 VOICE_MODEL ?= $(wildcard assets/v27.dat)
 TI := $(abspath $(TI_CGT))
@@ -60,7 +60,7 @@ ifeq ($(MODEL),)
 	@id=$$(sha256sum $^ | sha256sum | cut -c1-8 | tr a-f A-F); \
 	printf '#define BUILD_ID "%s"\n' "$$id" > $@
 else
-	printf '#define BUILD_ID "5F4CD51F"\n' > $@
+	printf '#define BUILD_ID "F2622669"\n' > $@
 endif
 
 $(OUT)/start.asm: target/start.asm src/layout.h Makefile | $(OUT)

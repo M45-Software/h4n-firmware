@@ -865,26 +865,22 @@ static void home(void)
         ICON(0, 4, stop);
         label(0, 15, "STOP", BOLD);
     }
-    if (unlock_hint && !panel_warning)
-        right(1, RIGHT, "SLIDE TO UNLOCK", SMALL);
-    else {
-        if (controls_locked)
-            label(1, 51, "HOLD", SMALL);
-        else if (play_speed && playing) {
-            static const char *const speeds[] = {"1X", "1.25X", "1.5X", "1.75X", "2X", "0.5X"};
-            label(1, 51, speeds[play_speed], SMALL);
-        } else if (stamina && !playing)
-            label(1, 44, NOTICE_STAMINA, SMALL);
-        else if (!four && type)
-            label(1, 51, type == WV_LOSSY ? "LOSSY" : "WV", SMALL);
-        right(0, (type == WV_LOSSY || stamina) ? 109 : 107, format_name(fmt), NORMAL);
-        if (battery == POWER_ADAPTER)
-            ICON(0, 111, plug);
-        else if (battery || !(ticks & 512)) {
-            ICON(0, 111, battery);
-            for (i = 0; i < battery; i++)
-                lcd_frame[0][113 + i * 3] = lcd_frame[0][114 + i * 3] = 93;
-        }
+    if (controls_locked)
+        label(1, 51, "HOLD", SMALL);
+    else if (play_speed && playing) {
+        static const char *const speeds[] = {"1X", "1.25X", "1.5X", "1.75X", "2X", "0.5X"};
+        label(1, 51, speeds[play_speed], SMALL);
+    } else if (stamina && !playing)
+        label(1, 44, NOTICE_STAMINA, SMALL);
+    else if (!four && type)
+        label(1, 51, type == WV_LOSSY ? "LOSSY" : "WV", SMALL);
+    right(0, (type == WV_LOSSY || stamina) ? 109 : 107, format_name(fmt), NORMAL);
+    if (battery == POWER_ADAPTER)
+        ICON(0, 111, plug);
+    else if (battery || !(ticks & 512)) {
+        ICON(0, 111, battery);
+        for (i = 0; i < battery; i++)
+            lcd_frame[0][113 + i * 3] = lcd_frame[0][114 + i * 3] = 93;
     }
     if (debug_page) {
         text(1, 2, "RX");
@@ -942,9 +938,7 @@ static void home(void)
         }
         if (!(TICKS(no_card_start) & 512))
             large_line(48, "NO CARD");
-    } else if (mount_pending)
-        label(34, LEFT, "Checking card", NORMAL);
-    else if (!mounted) {
+    } else if (!mounted) {
         label(34, LEFT, "Card offline", NORMAL);
         if (!unsupported)
             hint_at(FOOT_Y, LEFT, CAP_STOP, "RETRY");
@@ -1127,50 +1121,143 @@ static void figure(Word row, Word x, Word digit)
     for (i = 0; i < 3; ++i)
         packed_pixels(row + i, x, h4n_figures[3 * digit + i], FIGURE_WIDTH);
 }
-static void percent_complete(Word value, Word bar)
+static Word percent_digits(Word row, Word middle, Word value)
 {
-    enum { BAR_WIDTH = RIGHT - LEFT - 4, FIGURE_PITCH = 16 };
-    Word figures[4], n = 0, x, i, filled;
+    enum { FIGURE_PITCH = 16 };
+    Word figures[4], n = 0, x;
     if (value > 100)
         value = 100;
-    filled = bar > 100 ? BAR_WIDTH : bar * BAR_WIDTH / 100;
     figures[n++] = 10; /* percent sign */
     do {
         figures[n++] = value % 10;
         value /= 10;
     } while (value);
-    x = (128 - (FIGURE_PITCH * n - 2) - 7 - span("complete", NORMAL)) / 2;
+    x = middle - (FIGURE_PITCH * n - 2) / 2;
     while (n) {
-        figure(1, x, figures[--n]);
+        figure(row, x, figures[--n]);
         x += FIGURE_PITCH;
     }
+    return x;
+}
+static void percent_complete(Word value, Word bar)
+{
+    enum { BAR_WIDTH = RIGHT - LEFT - 4 };
+    Word i, filled = bar > 100 ? BAR_WIDTH : bar * BAR_WIDTH / 100;
+    Word x = percent_digits(1, (128 - 7 - span("complete", NORMAL)) / 2, value);
     label(18, x + 5, "complete", NORMAL);
     box(34, LEFT, RIGHT - LEFT, 9);
     for (i = 0; i < filled; ++i)
         column(36, LEFT + 2 + i, 0x1f);
 }
+static void power_reminder(Word middle)
+{
+    label(45, middle - span("Keep power on", NORMAL) / 2, "Keep power on", NORMAL);
+    label(55, middle - span("Leave card in", NORMAL) / 2, "Leave card in", NORMAL);
+}
+static void batch_heading(void)
+{
+    char heading[22] = "Verify ", digits[6] = "00000";
+    char *out = heading + 7, *p = decimal_field(digits, 5, batch.current);
+    while (*p)
+        *out++ = *p++;
+    *out++ = ' ';
+    *out++ = 'o';
+    *out++ = 'f';
+    *out++ = ' ';
+    p = decimal_field(digits, 5, count);
+    while (*p)
+        *out++ = *p++;
+    *out = 0;
+    if (count <= 99)
+        large_line(1, heading);
+    else
+        center(5, heading, NORMAL);
+}
+/* The document uses the space normally reserved for card capacity.
+ * Keep a clear pixel between the progress fill and the folded corner. */
+static void progress_icon(Word origin, Word pct, Word document)
+{
+    Word top = document ? 21 : 31;
+    Word height = document ? 40 : 31;
+    Word width = document ? 34 : 28;
+    Word corner = document ? 10 : 7;
+    Word fold = origin + width - 1 - corner;
+    Word y, x;
+    for (y = 0; y < height; ++y) {
+        Word notch = !document && y >= 9 && y < 15;
+        Word left = origin + (notch ? 2 : 0);
+        Word right = fold + (y < corner ? y : corner);
+        Word row = top + y;
+        column(row, left, 1);
+        column(row, right, 1);
+        if (notch && (y == 9 || y == 14))
+            column(row, origin + 1, 1);
+        if (document && y <= corner) {
+            column(row, fold, 1);
+            if (y == corner)
+                for (x = fold + 1; x < right; ++x)
+                    column(row, x, 1);
+        }
+        if (!y || y == height - 1) {
+            for (x = left + 1; x < right; ++x)
+                column(row, x, 1);
+        } else if (y >= 2 && y < height - 2 && (y - 2) * 100 < pct * (height - 4)) {
+            Word edge = document && y <= corner + 1 ? fold : right;
+            for (x = left + 2; x <= edge - 2; ++x)
+                column(row, x, 1);
+        }
+    }
+}
+/* A null job is the mount check. Leave space below the digits for
+ * operation-specific guidance on Erase, Verify and both speed passes. */
+static void card_progress(const char *job)
+{
+    Word document = job == verifying_wav;
+    Word pct = progress_percent, origin = document ? 9 : job ? 12 : 25;
+    if (document && batch.current)
+        batch_heading();
+    else
+        large_line(1, job ? job : "Checking card");
+    /* Before identification last_lba may still describe the previous card. */
+    if (!document && (job || mount_pending == MOUNT_READING) && last_lba) {
+        char size[] = "0000 GB";
+        Word value = (Word)capacity_gb();
+        const char *caption;
+        if (!value) {
+            size[5] = 'M';
+            value = (Word)divide((last_lba + 1) * 8 + 7812, 15625);
+        }
+        caption = decimal_field(size, 4, value);
+        label(20, origin + 14 - span(caption, NORMAL) / 2, caption, NORMAL);
+    }
+    progress_icon(origin, pct, document);
+    if (!job) {
+        if (pct)
+            percent_digits(4, 84, pct);
+        else
+            pixels(5, 77, h4n_spinner[(ticks >> 8) & 3], LEN(h4n_spinner[0]));
+        return;
+    }
+    percent_digits(2, 85, progress_number);
+    if (job == formatting)
+        power_reminder(85);
+    else {
+        Word speed = document && debug_info && verify_tenths && pct;
+        if (speed)
+            speed_label(42, verify_tenths, 0);
+        hint_at(speed ? FOOT_Y : 46, 85 - hint_width(CAP_STOP, "CANCEL") / 2, CAP_STOP, "CANCEL");
+    }
+}
 static void busy_page(void)
 {
     const unsigned char *dots = h4n_spinner[(ticks >> 9) & 3];
-    if (checking || message == formatting || (message == saving_wav && active_wv)) {
+    if (checking || message == formatting)
+        card_progress(message);
+    else if (message == saving_wav && active_wv) {
         percent_complete(progress_number, progress_percent);
-        /* The descenders share LCD page 1 with the top of the figures. */
-        if (checking && batch.current) {
-            Word x = number(0, 47, batch.current, 1, 0);
-            label(1, LEFT, "Verify", BOLD);
-            number(0, text(0, x, "/"), count, 1, 0);
-        } else
-            label(1, LEFT, message, BOLD);
+        label(1, LEFT, message, BOLD);
         pixels(0, RIGHT - LEN(h4n_spinner[0]), dots, LEN(h4n_spinner[0]));
-        if (checking && debug_info && verify_tenths) {
-            hint_at(FOOT_Y, LEFT, CAP_STOP, "CANCEL");
-            speed_label(FOOT_Y + 2, verify_tenths, 0);
-        } else if (checking)
-            single_hint(CAP_STOP, "CANCEL");
-        else {
-            center(46, "Keep power on", NORMAL);
-            center(55, "Leave card in", NORMAL);
-        }
+        power_reminder(64);
     } else {
         large_line(18, message);
         pixels(5, (128 - LEN(h4n_spinner[0])) / 2, dots, LEN(h4n_spinner[0]));
@@ -1474,7 +1561,9 @@ void paint(void)
         title("Shut down");
         figure(3, (128 - FIGURE_WIDTH) / 2, shutdown_count);
         center(51, "Release to cancel", NORMAL);
-    } else
+    } else if (mount_pending && !absent)
+        card_progress(0);
+    else
         switch (page) {
         case HOME:
             home();
@@ -1546,16 +1635,12 @@ void paint(void)
         Word y = overlay_box();
         center(y + 5, "STAMINA MODE", BOLD);
         center(y + 16, "Power off/on to apply", NORMAL);
+    } else if (unlock_hint && !panel_warning && !shutdown_count) {
+        Word y = overlay_box();
+        center(y + 5, "Controls locked", BOLD);
+        center(y + 16, "Slide to unlock", NORMAL);
     } else if (level_overlay && !shutdown_count)
         level_dialog();
-    if (unlock_hint && !panel_warning && page != HOME) {
-        for (i = 0; i < 128; i++) {
-            lcd_frame[0][i] = 0;
-            lcd_frame[1][i] &= ~3u;
-        }
-        label(1, LEFT, "HOLD", BOLD);
-        right(1, RIGHT, "Slide to unlock", NORMAL);
-    }
     if (panel_warning) {
         /* A single badge for all pages, including long-running jobs. */
         for (i = 100; i < 128; ++i) {

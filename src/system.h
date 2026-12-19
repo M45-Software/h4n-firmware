@@ -3,7 +3,7 @@
 #define H4N_SYSTEM_H
 #include "recorder.h"
 #include "hal.h"
-#define BASE_VERSION "0.6.114"
+#define BASE_VERSION "0.6.119"
 #ifdef WITH_SPEECH
 #define VERSION BASE_VERSION " V27"
 #else
@@ -38,7 +38,7 @@ Word memory_ok(void);
 void service_audio(void);
 extern Word progress_percent;
 void progress_begin(U32 total);
-void progress_advance(Word sectors_done);
+void progress_advance(Word units);
 void progress(void);
 void app_init(void);
 void prepare_shutdown(void);

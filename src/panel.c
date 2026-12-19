@@ -229,6 +229,10 @@ Word panel_sample(Word armed)
     Word suppress = controls_locked, activity;
     Word status = panel_read(r, g);
     sample_stamina();
+    if (unlock_hint && TICKS(hint_time) >= 2000) {
+        unlock_hint = 0;
+        redraw = 1;
+    }
     /* GPA3 is active low. A missing report is not a removal event. */
     if (status == PANEL_OK) {
         sample_power(g[1]);
@@ -276,17 +280,16 @@ Word panel_sample(Word armed)
          * repeats. Wheel movement is a pulse, never queue it. */
         Word pressed = r[1] & (UP | DOWN);
         for (i = 0; i < LEN(key_mask); i++) {
-            consumed[i] = (r[i] | r[i + 6]) & key_mask[i];
-            pressed |= consumed[i];
+            Word down = (r[i] | r[i + 6]) & key_mask[i];
+            /* Only a fresh press extends the dialog, never a held key. */
+            pressed |= down & ~consumed[i];
+            consumed[i] = down;
         }
         if (pressed && controls_locked) {
             hint_time = ticks;
             if (!unlock_hint)
                 redraw = 1;
             unlock_hint = 1;
-        } else if (unlock_hint && TICKS(hint_time) >= 2000) {
-            unlock_hint = 0;
-            redraw = 1;
         }
     }
     /* Press and held banks describe the same keys. Ignore wheel turns,
@@ -481,7 +484,7 @@ Word panel_present(void)
         panel_phase = WAIT_PAINT;
         return 0;
     }
-    if (panel_phase == WAIT_FLUSH && !shutdown_count && !shutdown_ready && !level_overlay && !stamina_hint)
+    if (panel_phase == WAIT_FLUSH && !shutdown_count && !shutdown_ready && !level_overlay && !stamina_hint && !unlock_hint)
         panel_phase = WAIT_RELEASE;
     return 1;
 }

@@ -1,81 +1,90 @@
-# H4n recorder firmware · 0.6.114
+# M45 Firmware for Zoom H4n · 0.6.119
 
-For the **original Zoom H4n** with the TI C55x processor only. Do not install on the H4n Pro, H4essential or other models. This is independent, experimental firmware.
+Independent, [MIT-licensed](LICENSE) firmware developed by **M45 Software**. Zoom and H4n are trademarks or product names of Zoom Corporation. Zoom Corporation is unaffiliated with this project and does not sponsor or endorse it.
+
+Record four channels in one WAV file, spot clipping from across the room and check your takes before you pack up. Install M45 firmware to run it at every startup, or try it from an SD card for one session.
+
+**Original Zoom H4n only.** This experimental build is for the TI C55x model. Do not use it on the H4n Pro, H4essential or any other recorder.
+
+> **Use at your own risk.** This experimental firmware comes [without warranty](LICENSE), whether you install it or run it from SD. Recordings can be lost or corrupted. Back up your files and make a test recording before an important session.
+
+**[Install guide](#install-to-internal-flash)** · [SD trial guide](#try-from-sd) · [Recorder manual](manual.md) · [Battery life and STAMINA](batteries.md)
+
+**Download availability** — If [GitHub Releases](https://github.com/M45-Software/h4n-firmware/releases) is empty, no public release is available yet. The version above identifies the development build.
+
+## What you gain over Zoom 1.90
+
+### Start recording sooner
+
+With a 32 GB card in our original H4n, we waited **about 3 seconds after the Zoom logo appeared**, down from **about 45 seconds with Zoom 1.90**. Power-up, the bootloader and the opening animation took about four seconds on both. That puts the total wait from the power switch at **roughly 7 seconds versus 49 seconds** in this test.
+
+On Zoom 1.90, we also spent time waiting for the H4n to recognize a newly inserted card or finish formatting it. M45 uses the card's saved free-space count when available, so you can record while it checks the count in the background. If the count is missing or invalid, the recorder counts free space first.
+
+**Erase card** performs a quick FAT32 format. Back up the card first. Formatting deletes all partitions and files.
+
+### Record four channels in one file
+
+Capture two external inputs and the built-in stereo mics at up to **96 kHz / 24-bit**. [Zoom's 4CH mode](https://zoomcorp.com/media/documents/H4n-manual.pdf#page=40) saves two stereo files. This firmware keeps all four channels in one WAV file per part, so you can bring each part into your editor in one step.
 
 | Four-channel recording | Recording quality | Take verification |
 | :---: | :---: | :---: |
 | ![Four recording meters](screenshots/recording.png) | ![Quality settings for stereo WavPack](screenshots/quality.png) | ![Checking the second of six takes](screenshots/verify.png) |
 
-## Inputs and STAMINA
+### See what you're recording
 
-- Press **MIC** or either round **INPUT** button to select the stereo source. Press **1 + 2** together to link or unlink the external gains. They start independent.
-- **Settings → Inputs** groups jack types, linked gain, **Clipping Flash** and phantom power. The default **Channel** setting flashes the affected input light three times. Choose **All LEDs** for a more visible warning or **Off** for LCD clip marks alone.
-- **Phantom power** controls both XLR sockets together. While stopped, choose **24 V** or **48 V** and press **REC** to confirm. Check that both connected devices accept the selected voltage before enabling it.
-- The rear **EXT MIC** jack shares the MIC pair. An **EXT** label appears beside L/R or tracks 3 and 4. For a compatible mic that needs plug-in power, open **Settings → Inputs → Input types → EXT MIC** and confirm with **REC**. Unplugging switches it off. Both power controls start off at boot. Rear jack detection and plug-in voltage still need hardware confirmation.
-- Set **STAMINA** before powering on with batteries. Moving the switch while running displays a restart reminder. In STAMINA, recording and playback use stereo 44.1 kHz / 16-bit WAV. The backlight times out within ten seconds, REC briefly pulses every two seconds and new takes skip checksums.
+- **Four live meters** show each channel's peaks and clipping. Beside the meters you can see which inputs share gain, whether a jack is set to XLR or ¼″, and where phantom power is active.
+- **Set levels without losing sight of the meters.** A small pop-up shows the gain or volume as you adjust it. Set the two external gains separately or press both round input buttons together to link them.
+- **Pick up where you left off.** The recorder remembers your gains, playback volume, recording settings and selected folder across restarts and card changes. Mic power starts off each time.
+- **Make the screen easier to read.** Preview eight contrast levels and choose how long the backlight stays on. A blinking battery icon and optional backlight pulses warn you when power is low.
 
-## Choose a card for booting or flashing
+### Catch problems in the field
 
-The H4n loads firmware faster from a **smaller FAT32 card or partition** when booting from SD or flashing an update.
+- **Spot clipping without watching the screen.** The affected input light flashes three times. Choose **All LEDs** to flash the input lights, mode lights and backlight together.
+- **Know when time is running out.** See the take number, elapsed time and remaining card time at a glance. Choose a warning from 1 to 15 minutes. The backlight flashes when a recording crosses that limit.
+- **Lock the controls during a take.** Slide to **HOLD** to block accidental button presses and wheel turns. The meters and alerts stay active. If you try a control, a brief dialog shows how to unlock it.
+- **[Automatic recording checkpoints](manual.md#recording-checkpoints).** M45 updates the playable length of the take about every five seconds, or every 30 seconds in STAMINA. If power cuts out, you may still be able to play the take up to the last completed checkpoint.
+- **Check files before you pack up.** [Verify a take or a whole folder](manual.md#verify-and-copy-recordings) against saved checksums. A separate recording report flags gaps in the captured audio.
 
-Back up your recordings before formatting or repartitioning a card.
+### Make space for longer sessions
 
-## Try it from SD first
+- **See the cost of each quality setting.** At 48 kHz / 24-bit, stereo WAV uses about **17.3 MB per minute**. Stereo **WV Lossy** uses **3.6 MB per minute**. The [Quality screen](manual.md#choose-recording-quality) updates as you turn the wheel.
+- **Experimental SDXC support.** We tested a **512 GB card** and the H4n recognized it. Larger cards up to **2 TB** may work, but we haven't tested them on hardware. [FAT32 is required](manual.md#cards-and-storage). The original bootloader still handles startup and updates.
+- **Reclaim unused space.** A background scan checks the card while you work. [Auto cleanup](manual.md#cards-and-storage) can free space left behind by interrupted writes once the recorder is stopped.
+- **Stretch a pair of AAs.** STAMINA slows the processor, switches off unused inputs and limits the lights. [Compare estimated recording times](batteries.md) for alkaline, rechargeable NiMH and disposable lithium batteries, with and without phantom power.
 
-1. Use a spare **FAT32** SDHC card.
-2. Download [BOOT_DATA.BIN](https://github.com/M45-Software/h4n-firmware/raw/refs/heads/main/BOOT_DATA.BIN) and copy it to the root of the card. Eject the card and insert it with the recorder off.
-3. Hold **MENU + REC** while powering on. Release the buttons once startup begins. Check **Menu → Help** for **0.6.114 V27**.
+### Find and review takes
 
-This runs from RAM. Power on normally next time to use the installed firmware. Settings can still write to internal flash. **Auto cleanup** is on by default and can free unreferenced card space. Leave cards with recordings awaiting recovery out of the recorder.
+- **Name folders on location.** Use the wheel or [spell a name aloud](manual.md#name-a-folder), one letter or number at a time. Review and correct the name before saving. Voice recognition is experimental.
+- **See what's in a take.** Check the filename, folder, duration, size, audio quality and verification status. The recorder groups the parts of a long take so you can play, verify or delete them together.
+- **Review an interview faster.** Play WAV recordings at **0.5× to 2×** with **Keep pitch** on or off. Turn the wheel slowly to seek by one second or quickly to jump ten seconds. WavPack plays at 1×.
+
+**Before you switch** — This firmware omits Zoom's MP3 recording, multitrack overdubbing (MTR), effects and USB audio interface. If you use those features, keep Zoom's firmware installed and [try M45 from SD](#try-from-sd).
 
 ## Install to internal flash
 
-**Flashing replaces the installed application and clears custom settings.** Keep a verified flash backup and the original Zoom 1.90 update. An interrupted update can leave the recorder unable to start. Recovery after an interrupted flash is untested.
+Install **SYSTEM.BIN** once to start M45 firmware every time you turn on the original H4n. After the update finishes, you can remove the update card.
 
-1. Copy [SYSTEM.BIN](https://github.com/M45-Software/h4n-firmware/raw/refs/heads/main/SYSTEM.BIN) to the root of a reliable FAT32 card. Eject it and insert it with the recorder off.
+**Installation replaces the installed firmware and clears custom settings.** Keep a verified backup of the recorder's flash memory and the original Zoom 1.90 update. If power fails during installation, the recorder may no longer start. Recovery after an interrupted update is untested.
+
+1. Download **SYSTEM.BIN** from the latest release on [GitHub Releases](https://github.com/M45-Software/h4n-firmware/releases). Copy it to the top level of a reliable FAT32 card. Eject the card and insert it with the H4n off.
 2. Connect reliable power. Hold **PLAY/PAUSE** while powering on to open the [Zoom updater](https://zoomcorp.com/media/documents/H4n-manual.pdf#page=134).
-3. Check that the target version reads **1.9C**, select **OK** and press the wheel. Leave the card and power connected until the update finishes.
-4. Start normally and check **Menu → Help** for **0.6.114 V27**. With Debug info enabled, the build ID is `5F4CD51F`.
+3. Confirm that the updater shows **1.9C** as the target version. Select **OK** and press the wheel. Leave the card and power connected until the update finishes.
+4. Start normally and check **Menu → Help** for **0.6.119 V27**. With Debug info enabled, the build ID is `F2622669`.
 
-## Differences from Zoom 1.90
+## Try from SD
 
-- Record stereo or four-channel WAV up to **96 kHz / 24-bit**. Four-channel mode writes one interleaved file per part. [Zoom's 4CH mode](https://zoomcorp.com/media/documents/H4n-manual.pdf#page=40) writes two stereo files.
-- Choose **WV Lossy** for smaller stereo recordings. Quality settings show MB per minute.
-- Browse numbered takes and view file details.
-- Use the wheel to name folders, or try experimental voice recognition by saying each letter and number aloud.
-- Seek with the wheel and play WAV at 0.5× to 2× with optional pitch preservation. WavPack plays at 1×.
-- Save standard SFV checksums, verify a take or folder, and measure card read and write speeds. The recorder checkpoints recordings every five seconds in normal mode and every 30 seconds in STAMINA. Power loss can still cost recent audio.
-- This firmware focuses on recording and playback. Zoom's MP3, MTR, effects and USB interface modes are unavailable.
+You'll need a spare **FAT32 SDHC card**. Zoom’s bootloader loads firmware and installs updates faster from a smaller card or partition. Back up your recordings before formatting or repartitioning.
 
-## Battery life while recording
+1. Download **BOOT_DATA.BIN** from the latest release on [GitHub Releases](https://github.com/M45-Software/h4n-firmware/releases). Copy it to the top level of the card, outside any folder.
+2. Eject the card from your computer and insert it with the H4n off.
+3. Hold **MENU + REC** while powering on. Release the buttons once startup begins.
+4. Open **Menu → Help** and look for **0.6.119 V27**.
 
-**Rough room-temperature estimates only. Your runtime could be very different.** We calculated these times for two AA cells and rounded to the nearest half hour. We haven't timed a full discharge.
+**To go back**, turn the H4n off and power on normally. The SD version runs from memory for one session. Changes to settings can still be saved inside the recorder.
 
-**96 kHz / 24-bit recording requires STAMINA off.** STAMINA limits recording to 44.1 kHz / 16-bit stereo.
+## Start recording
 
-| STAMINA | Recording format | 48 V phantom load | Total at 3 V | Alkaline AA | Rechargeable NiMH | Disposable lithium |
-| --- | --- | --- | ---: | ---: | ---: | ---: |
-| **On** | Stereo, 44.1 kHz, 16-bit | Off | 126 mA | 14 h | 12.5 h | 22 h |
-| **On** | Stereo, 44.1 kHz, 16-bit | On, empty sockets | 138 mA | 13 h | 11.5 h | 20.5 h |
-| **On** | Stereo, 44.1 kHz, 16-bit | One mic, average use | 175 mA | 10 h | 9 h | 16 h |
-| **On** | Stereo, 44.1 kHz, 16-bit | Two mics, average use | 212 mA | 8 h | 7.5 h | 13 h |
-| **Off** | 4 channels, 96 kHz, 24-bit | Off, backlight on | 256 mA | 6 h | 6.5 h | 11 h |
-| **Off** | 4 channels, 96 kHz, 24-bit | One mic, backlight on | 305 mA | 4.5 h | 5 h | 9 h |
-| **On** | Stereo, 44.1 kHz, 16-bit | One mic, P48 maximum | 314 mA | 4.5 h | 5 h | 9 h |
-| **Off** | 4 channels, 96 kHz, 24-bit | Two mics, backlight on | 342 mA | 4 h | 4.5 h | 8 h |
-| **On** | Stereo, 44.1 kHz, 16-bit | Two mics, P48 maximum | 502 mA | 2 h | 3 h | 5.5 h |
-
-We measured 305 mA with STAMINA off and 126 mA with STAMINA on and phantom power off. The other current figures are estimates.
-
-At idle, we saw 111 mA with phantom off, 123 mA with empty sockets and phantom on, and 160 mA with one mic. Assuming the same changes during four-channel recording, we subtracted 49 mA from the one-mic reading for phantom off and added 37 mA for a second similar mic.
-
-Our H4n shut down at about **1.65 V** across both AAs during the four-channel test with STAMINA off and about **1.4 V** during stereo recording with STAMINA on.
-
-The maximum-load example assumes 10 mA per mic at 48 V and 85% conversion efficiency. The H4n's maximum output remains unverified.
-
-The alkaline estimates use [Duracell Coppertop AA discharge curves](https://datasheet.ersaelectronics.com/static/datasheets/duracell/duracell-aa.pdf#page=2) down to 0.8 V per cell (1.6 V total). That may overestimate four-channel runtime and excludes any STAMINA runtime below 1.6 V. We assume 4.8 Wh for two 2,000 mAh NiMH cells and 8.4 Wh for two disposable lithium AAs.
-
-Disposable 1.5 V lithium AAs (Li-FeS₂) worked in our original H4n. [Zoom's manual](https://zoomcorp.com/media/documents/H4n-manual.pdf#page=19) lists alkaline and NiMH cells.
+[Make your first recording](manual.md#make-your-first-recording) · [Set up four channels](manual.md#choose-recording-quality) · [Connect microphones](manual.md#inputs-and-microphone-power) · [Plan battery life](batteries.md)
 
 ## Build
 
@@ -87,7 +96,7 @@ make TI_CGT=/path/to/ti-cgt-c5500
 
 The default build uses the [V27 voice model](assets/v27.dat) and writes both images to `build/v27/`. Run `make check` with the same `TI_CGT` setting to compare them byte for byte with the downloads.
 
-For wheel-only folder editing, set `VOICE_MODEL=` on the make command line or leave out `assets/v27.dat`. This builds **0.6.114** in `build/manual/` with speech recognition and its menu prompts disabled.
+For wheel-only folder editing, set `VOICE_MODEL=` on the make command line or leave out `assets/v27.dat`. This builds **0.6.119** in `build/manual/` with speech recognition and its menu prompts disabled.
 
 ## License
 

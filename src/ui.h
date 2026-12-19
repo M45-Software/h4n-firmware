@@ -27,6 +27,7 @@ enum {
     PAGE_COUNT
 };
 extern Word page, debug_page, shutdown_count, buffer_percent, checking, mount_pending, mount_attempts;
+enum { MOUNT_SETTLING = 1, MOUNT_READING };
 enum { LEVEL_NONE, LEVEL_GAIN, LEVEL_VOLUME, LEVEL_INPUT_ERROR, LEVEL_STOP_FIRST };
 enum { PANEL_HEALTHY, PANEL_KEYS_MISSING, PANEL_GPIO_MISSING };
 enum { WAIT_PAINT, WAIT_FLUSH, WAIT_RELEASE, SAVE_READY };

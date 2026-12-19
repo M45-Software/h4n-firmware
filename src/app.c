@@ -237,11 +237,11 @@ void progress_begin(U32 total)
     progress_total = total;
     progress_remainder = progress_percent = progress_number = 0;
 }
-void progress_advance(Word sectors_done)
+void progress_advance(Word units)
 {
     /* Only multiply a burst by 100. A whole split take can overflow U32.
      * Reserve 100% for a successful checksum or remount. */
-    progress_remainder += (U32)sectors_done * 100;
+    progress_remainder += (U32)units * 100;
     while (progress_percent < 99 && progress_remainder >= progress_total) {
         progress_remainder -= progress_total;
         ++progress_percent;
@@ -253,12 +253,10 @@ void progress(void)
     service_audio();
     if (phantom || plug_power)
         phantom_watch();
-    if (page != BUSY_PAGE) {
-        /* Long FAT scans can run before the first home screen. */
-        if (mount_pending)
-            update_leds();
+    /* A free-space recount runs synchronously before Home is available.
+     * Use the same paced button reads and LCD bursts as other long jobs. */
+    if (page != BUSY_PAGE && !mount_pending)
         return;
-    }
     if (TICKS(progress_poll) < RATE_POLL_MS)
         return;
     progress_poll = ticks;
@@ -269,7 +267,7 @@ void progress(void)
          (key == MENU_RETURN_HOME || key == MENU_GO_BACK)))
         cancelled = 1;
     update_leds();
-    /* Let the bar move smoothly while the digits stay readable. */
+    /* Let the fill move smoothly while the digits stay readable. */
     if (TICKS(progress_time) >= 100) {
         progress_time = ticks;
         if (TICKS(number_time) >= PROGRESS_NUMBER_MS) {
@@ -792,6 +790,13 @@ static void level_input(Action a)
         show_level(LEVEL_GAIN);
     }
 }
+static void queue_mount(void)
+{
+    mount_pending = absent ? 0 : MOUNT_SETTLING;
+    progress_percent = 0;
+    settle = ticks;
+    panel_transition();
+}
 static void home_input(Action a)
 {
     if (mode == LISTEN || mode == PAUSED) {
@@ -808,7 +813,7 @@ static void home_input(Action a)
         break;
     case IDLE_STOP:
         if (!absent && !mounted && !unsupported) {
-            mount_pending = 1;
+            queue_mount();
             settle = ticks - 1000;
         }
         break;
@@ -914,6 +919,8 @@ static void input_power_keys(Action key)
 static void dispatch(void)
 {
     Action key = control_action();
+    if (mount_pending)
+        return; /* Never act on a menu hidden by the card check. */
     if ((key == LOWER_VOLUME || key == RAISE_VOLUME || key == LOWER_GAIN || key == RAISE_GAIN) &&
         (page == HOME || page == MENU_PAGE || page == FILES_PAGE ||
          page == WAV_PAGE || page == SD_PAGE || page == FOLDER_PAGE ||
@@ -934,8 +941,7 @@ static void dispatch(void)
         else if (io_error) {
             unmount();
             io_error = 0;
-            mount_pending = !absent;
-            settle = ticks;
+            queue_mount();
         }
         cancelled = checking = 0;
         show(HOME);
@@ -1077,9 +1083,7 @@ static void media_change(Word was_absent)
         if (recording || playing)
             result(NOTICE_CARD_REMOVED);
     } else if (was_absent) {
-        mount_pending = 1;
-        settle = ticks;
-        redraw = 1;
+        queue_mount();
     }
 }
 /* Identification handles transient timeouts itself. Leave a failed mount
@@ -1087,13 +1091,15 @@ static void media_change(Word was_absent)
 static Word try_mount(void)
 {
     Word ok;
-    mount_pending = 1;
+    mount_pending = MOUNT_READING;
+    progress_poll = progress_time = ticks;
     update_leds();
     if (mount_attempts < 99)
         ++mount_attempts;
     ok = mount_card();
     mount_pending = 0;
     if (ok) {
+        panel_transition();
         scan_warned = mount_attempts = 0;
         return 1;
     }
@@ -1128,7 +1134,7 @@ void app_init(void)
     armed = 0;
     refresh();
     panel_sample(armed);
-    mount_pending = !absent;
+    queue_mount();
     /* Four two-page batches before SD identification and live audio.
      * Bound by polls so a broken LCD cannot trap startup. */
     boot_polls = 4;
@@ -1185,6 +1191,7 @@ static void poll_input(void)
             return; /* This poll predates the new dialog. */
         monitor();
         redraw = 1;
+        return; /* The input report predates the mount. */
     }
     if (!shutdown() && old == absent)
         dispatch();
