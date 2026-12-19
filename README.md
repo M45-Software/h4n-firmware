@@ -14,9 +14,15 @@ For the **original Zoom H4n** with the TI C55x processor only. Do not install on
 - The rear **EXT MIC** jack shares the MIC pair. An **EXT** label appears beside L/R or tracks 3 and 4. For a compatible mic that needs plug-in power, open **Settings → Inputs → Input types → EXT MIC** and confirm with **REC**. Unplugging switches it off. Both power controls start off at boot. Rear jack detection and plug-in voltage still need hardware confirmation.
 - Set **STAMINA** before powering on with batteries. Moving the switch while running displays a restart reminder. In STAMINA, recording and playback use stereo 44.1 kHz / 16-bit WAV. The backlight times out within ten seconds, REC briefly pulses every two seconds and new takes skip checksums.
 
+## Choose a card for booting or flashing
+
+The H4n can load both `BOOT_DATA.BIN` and `SYSTEM.BIN` faster from a **smaller FAT32 card or partition**. An 8 GB SDHC card or a single 8 GB FAT32 partition on a larger SDHC card works well. A full 32 GB volume can leave the recorder on **Please Wait** much longer.
+
+Back up your recordings before formatting or repartitioning a card.
+
 ## Try it from SD first
 
-1. Back up your recordings. Use a spare **FAT32** SDHC card. An 8 GB volume works well. Larger volumes can take longer at startup.
+1. Use a spare **FAT32** SDHC card.
 2. Download [BOOT_DATA.BIN](https://github.com/M45-Software/h4n-firmware/raw/refs/heads/main/BOOT_DATA.BIN) and copy it to the root of the card. Eject the card and insert it with the recorder off.
 3. Hold **MENU + REC** while powering on. Release the buttons once startup begins. Check **Menu → Help** for **0.6.114 V27**.
 
