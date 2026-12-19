@@ -59,6 +59,7 @@ This runs from RAM. Power on normally next time to use the installed firmware. S
 | **On** | Stereo, 44.1 kHz, 16-bit | On, empty sockets | 138 mA | 13 h | 11.5 h | 20.5 h |
 | **On** | Stereo, 44.1 kHz, 16-bit | One mic, average use | 175 mA | 10 h | 9 h | 16 h |
 | **On** | Stereo, 44.1 kHz, 16-bit | Two mics, average use | 212 mA | 8 h | 7.5 h | 13 h |
+| **Off** | 4 channels, 96 kHz, 24-bit | Off, backlight on | 256 mA | 6 h | 6.5 h | 11 h |
 | **Off** | 4 channels, 96 kHz, 24-bit | One mic, backlight on | 305 mA | 4.5 h | 5 h | 9 h |
 | **On** | Stereo, 44.1 kHz, 16-bit | One mic, P48 maximum | 314 mA | 4.5 h | 5 h | 9 h |
 | **Off** | 4 channels, 96 kHz, 24-bit | Two mics, backlight on | 342 mA | 4 h | 4.5 h | 8 h |
@@ -66,7 +67,7 @@ This runs from RAM. Power on normally next time to use the installed firmware. S
 
 We measured 305 mA with STAMINA off and 126 mA with STAMINA on and phantom power off. The other current figures are estimates.
 
-The average-use estimates assume comparable idle readings of 111 mA with phantom off, 123 mA with empty sockets and 160 mA with one mic. For four-channel recording, we added the same 37 mA per extra mic to the measured 305 mA.
+At idle, we saw 111 mA with phantom off, 123 mA with empty sockets and phantom on, and 160 mA with one mic. Assuming the same changes during four-channel recording, we subtracted 49 mA from the one-mic reading for phantom off and added 37 mA for a second similar mic.
 
 Our H4n shut down at about **1.65 V** across both AAs during the four-channel test with STAMINA off and about **1.4 V** during stereo recording with STAMINA on.
 
