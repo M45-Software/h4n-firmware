@@ -55,8 +55,9 @@ void audio_play(Word paused);
 Word audio_completed(void);
 Word sd_init(void);
 Word sd_identity(void);
-/* One bounded foreground service pass during SD DMA. No nested I/O. */
-void sd_service(void);
+/* One bounded pass during SD DMA. Return nonzero when another Verify
+ * slice is ready after the next controller status check. No nested I/O. */
+Word sd_service(void);
 static inline Word sd_limit(Word write) { return write ? BURST : VERIFY_SECTORS; }
 /* Raw device access for media.c only. Filesystem callers use media_io. */
 Word sd_transfer(U32 lba, Word *data, Word n, Word writing);

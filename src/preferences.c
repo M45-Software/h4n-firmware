@@ -17,6 +17,10 @@ static Journal banks[2];
 enum { RECORD = 8, SCHEMA = 4, COMMIT = 0x5341, LINK_FLAG = 0x400, CONTRAST_MASK = 0x3800 };
 #define EMPTY 0xffffu
 #define VERSION_MASK 0x001fu
+/* Schemas 5–13 retain the existing records and pack the two jack
+ * selectors in base 3 when the 4 GB compatibility option is set. */
+#define SPLIT_SCHEMA_FIRST 5u
+#define SPLIT_SCHEMA_LAST 13u
 /* Use the extended header only for overrides. The low nibble then
  * stores two 2-bit selectors, leaving levels and generation intact. */
 #define JACK_HEADER 0x10u
@@ -67,7 +71,9 @@ static Word version_ok(Word v, Word bank)
     Word extended = version > JACK_HEADER && (version & 3) < JACK_COUNT &&
                     ((version >> 2) & 3) < JACK_COUNT;
     return ((v >> 8) & 1) == bank &&
-           (extended || version == SCHEMA || (v & ~GENERATION_MASK) == 3 || v == 1 || v == 2);
+           (extended || version == SCHEMA ||
+            (version >= SPLIT_SCHEMA_FIRST && version <= SPLIT_SCHEMA_LAST) ||
+            (v & ~GENERATION_MASK) == 3 || v == 1 || v == 2);
 }
 static Word valid_record(const Word *r, Word bank)
 {
@@ -139,6 +145,7 @@ static void load_preferences(void)
     gains[SOURCE_IN1] = gains[SOURCE_IN2] = 2;
     volume = 16;
     auto_cleanup = keep_pitch = battery_saver = 1;
+    force_split_4gb = 0;
     clip_leds = CLIP_CHANNEL;
     link_inputs = 0;
     jack_type[0] = jack_type[1] = JACK_AUTO;
@@ -160,7 +167,13 @@ static void load_preferences(void)
         }
         loaded = 1;
         saved_header = r[2];
-        if (saved_header & JACK_HEADER) {
+        Word schema = saved_header & VERSION_MASK;
+        if (schema >= SPLIT_SCHEMA_FIRST && schema <= SPLIT_SCHEMA_LAST) {
+            Word selectors = schema - SPLIT_SCHEMA_FIRST;
+            force_split_4gb = 1;
+            jack_type[1] = selectors / 3;
+            jack_type[0] = selectors % 3;
+        } else if (saved_header & JACK_HEADER) {
             jack_type[0] = saved_header & 3;
             jack_type[1] = (saved_header >> 2) & 3;
         }
@@ -216,8 +229,9 @@ static Word write_preferences(void)
      * index so zero bits 11-13 in older records retain level 5. */
     Word timing = alert_minutes | ((backlight >> 1) << 8) | (link_inputs ? LINK_FLAG : 0) |
                   (((contrast - 1u) ^ (CONTRAST_DEFAULT - 1)) << 11);
-    Word version = jack_type[0] || jack_type[1] ?
-                   JACK_HEADER | jack_type[0] | (jack_type[1] << 2) : SCHEMA;
+    Word version = force_split_4gb ? SPLIT_SCHEMA_FIRST + jack_type[0] + 3u * jack_type[1] :
+                   (jack_type[0] || jack_type[1] ?
+                    JACK_HEADER | jack_type[0] | (jack_type[1] << 2) : SCHEMA);
     Word header = version | (gains[SOURCE_MIC] << 5) |
                   (gains[SOURCE_IN1] << 10) | (gains[SOURCE_IN2] << 13);
     U32 crc;

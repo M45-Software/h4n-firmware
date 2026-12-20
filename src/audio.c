@@ -1,5 +1,10 @@
 /* SPDX-License-Identifier: MIT */
+#include "exfat.h"
+#include "record_stats.h"
+#include "wave_header.h"
+#include "exfat_log.h"
 #include "wv.h"
+
 #include "entry.h"
 /* WavPack borrows two queue slots for compressed I/O and the first
  * sector, whose total sample count changes at each checkpoint. */
@@ -38,13 +43,7 @@ static File current;
 static Reader reader;
 static char path[12];
 static U32 sums[100];
-static Word events;
-static U32 lost_rx, lost_queue;
-typedef struct {
-    Word part, retry;
-    U32 at, lost;
-} Event;
-static Event logbook[5];
+static U32 input_sections;
 
 Word four_meters(void)
 {
@@ -176,33 +175,19 @@ static Word next_slot(Word i)
         return 2 + SCAN_SLOTS;
     return i + 1 == queue_slots() ? 0 : i + 1;
 }
-static void event(Word retry, U32 dropped)
-{
-    if (events < LEN(logbook)) {
-        Event *e = &logbook[events];
-        e->at = frames;
-        e->part = part;
-        e->retry = retry;
-        e->lost = dropped;
-    }
-    if (events < 65535u)
-        ++events;
-}
 static void capture(const Word *s, Word lost)
 {
     Word w = frame_words(audio_format, four_track);
     Word full_queue = fill >= capture_capacity();
     if (lost || full_queue) {
-        /* Keep totals beyond the five detailed entries in the report. */
-        lost_rx += (U32)lost * CHUNK;
-        if (full_queue)
-            lost_queue += CHUNK;
+        stats_drop(input_sections, lost, full_queue);
+        input_sections += lost;
         if (gaps < 65535u)
             ++gaps;
-        event(0, ((U32)lost + full_queue) * CHUNK);
-        if (full_queue)
-            return;
     }
+    ++input_sections;
+    if (full_queue)
+        return;
     if (active_wv)
         wv_pack_rx(s, slot(back) + in_words, CHUNK, audio_format & 1);
     else
@@ -625,23 +610,6 @@ void monitor(void)
     rx_time = ticks;
     mode = MONITOR;
 }
-static void header(U32 bytes)
-{
-    Word align = frame_words(profile, four_track) * 2;
-    clear_words(block, SECTOR);
-    string_at(block, 0, "RIFF");
-    le(block, 4, 504 + bytes);
-    string_at(block, 8, "WAVEfmt ");
-    le(block, 16, 16);
-    le(block, 20, four_track ? 0x40001UL : 0x20001UL);
-    le(block, 24, rate(profile));
-    le(block, 28, pcm_bytes_per_second(profile, four_track));
-    le(block, 32, align | ((U32)FRAME_WORDS(profile) << 19));
-    string_at(block, 36, "JUNK");
-    le(block, 40, 460);
-    string_at(block, 504, "data");
-    le(block, 508, bytes);
-}
 /* Count written audio, so a deferred checkpoint gets a full interval
  * before the next one, even when the encoder is catching up. */
 static void schedule_checkpoint(void)
@@ -661,8 +629,8 @@ Word begin_take(void)
     U32 space;
     Word w = frame_words(profile, four_track);
     U32 max = MAX32 - ((U32)disk.spc << 9) + 1;
-    fault = events = gaps = write_retries = cancelled = 0;
-    lost_rx = lost_queue = 0;
+    fault = gaps = write_retries = cancelled = 0;
+    input_sections = 0;
     if (!memory_ok())
         return MEMORY_FAIL;
     if (!mounted || !create_take_dir() || !(take = disk.next_take))
@@ -671,6 +639,11 @@ Word begin_take(void)
     audio_format = recording_profile();
     active_wv = !four_track && wavpack == WV_LOSSY ? WV_LOSSY : STANDARD_PCM;
     part_limit = active_wv ? 0x3ffff800UL : divide((max - 512) >> 9, w) << 8;
+    if (!active_wv && exfat_mounted && !force_split_4gb) {
+        /* Leave headroom for checkpoints and for the playback seek
+         * clock's frame remainder. RF64 keeps the payload at sector 1. */
+        part_limit = (MAX32 - 32UL * rate(audio_format)) & ~255UL;
+    }
     if (mode != MONITOR)
         monitor();
     if (mode != MONITOR || (stamina && !input_ready(1)))
@@ -687,6 +660,7 @@ Word begin_take(void)
         audio_monitor();
     }
     rx_time = ticks;
+    stats_start();
     media_recording(1);
     mode = CAPTURE;
     /* Sample once after reserving the header, before the first audio
@@ -700,10 +674,8 @@ static Word append_audio(const Word *p, Word words)
     Word retry = sd_retries;
     if (!write_audio(&current, p, words, &pcm_crc))
         return 0;
-    if (sd_retries != retry) {
+    if (sd_retries != retry && write_retries < 65535u)
         ++write_retries;
-        event(1, 0);
-    }
     return 1;
 }
 static Word flush_wv(void)
@@ -713,28 +685,43 @@ static Word flush_wv(void)
     wv_pending = 0;
     return 1;
 }
-static Word checkpoint(Word final)
+static Word publish_checkpoint(Word final)
 {
     if (active_wv) {
         if (!flush_wv())
             return 0;
         copy_words(block, WV_FIRST, SECTOR);
         le(block, 12, frames);
-    } else
-        header(current.size);
-    if (!publish(&current, path, current.size + 512, block) || !sync_info())
+    } else {
+        wave_header(block, current.size, current.size_high, frames, audio_format, four_track);
+    }
+    U32 size = current.size + 512;
+    Word high = current.size_high + (size < current.size);
+    if (!publish_large(&current, path, size, high, block) || !sync_info())
         return 0;
     if (final && checksums)
-        sums[part] = combine(crc_words(0, block, SECTOR), pcm_crc, current.size);
+        sums[part] = combine_large(crc_words(0, block, SECTOR), pcm_crc,
+                                   current.size, current.size_high);
     schedule_checkpoint();
     return 1;
+}
+static Word checkpoint(Word final)
+{
+    stats_enter(IN_CHECKPOINT);
+    return stats_leave(IN_CHECKPOINT, publish_checkpoint(final));
 }
 static Word boundary(void)
 {
     /* Leave room for the largest possible next block and cluster padding. */
     U32 max_body = MAX32 - (disk.spc + BURST + 1UL) * 512;
-    if (frames != part_limit && (!active_wv || current.size <= max_body))
+    if (frames != part_limit && (!active_wv || current.size <= max_body)) {
+        /* A fragmented 512-byte-cluster volume can consume three undo
+         * records per sector. Leave room for one audio burst plus publish. */
+        if (exfat_mounted && frames && exfat_log_headroom() < 3 * BURST + 12 &&
+            !checkpoint(0))
+            return SD_FAIL;
         return GOOD;
+    }
     if (!checkpoint(1))
         return SD_FAIL;
     if (part == 99)
@@ -815,61 +802,14 @@ static Word write_chunk(void)
         return SD_FAIL;
     return GOOD;
 }
-static Word decimal(Word i, U32 v)
-{
-    char digits[10];
-    Word n = decimal_reversed(digits, v, 1);
-    while (n)
-        put(block, i++, digits[--n]);
-    return i;
-}
 static Word reports(void)
 {
-    Word i, pos;
-    char s[12];
+    Word i;
     if (checksums)
         for (i = 0; i <= part; i++)
             if (!save_checksum(take, i, active_wv, sums[i]))
                 return 0;
-    if (events) {
-        clear_words(block, SECTOR);
-        string_at(block, 0, "Recording errors:\nRate: ");
-        pos = decimal(24, rate(profile));
-        put(block, pos++, '\n');
-        if (gaps) {
-            string_at(block, pos, "RX frames lost: ");
-            pos = decimal(pos + 16, lost_rx);
-            put(block, pos++, '\n');
-            string_at(block, pos, "Queue frames lost: ");
-            pos = decimal(pos + 19, lost_queue);
-            put(block, pos++, '\n');
-        }
-        for (i = 0; i < events && i < LEN(logbook); i++) {
-            Event *e = &logbook[i];
-            name_take(s, take, e->part, "WAV");
-            s[8] = 0;
-            string_at(block, pos, s);
-            pos += 8;
-            if (e->retry) {
-                string_at(block, pos, " SD WRITE RETRY OK");
-                pos += 18;
-            } else {
-                string_at(block, pos, " GAP lost=");
-                pos = decimal(pos + 10, e->lost);
-            }
-            string_at(block, pos, " wav=");
-            pos = decimal(pos + 5, e->at);
-            put(block, pos++, '\n');
-        }
-        if (events > 5) {
-            string_at(block, pos, "Events omitted: ");
-            pos = decimal(pos + 16, events - 5);
-        }
-        name_take(s, take, 0, "TXT");
-        if (!save_small(s, block, pos))
-            return 0;
-    }
-    return sync_info();
+    return stats_save() && sync_info();
 }
 void halt_capture(void)
 {
@@ -879,6 +819,7 @@ void halt_capture(void)
     service_audio();
     audio_stop();
     mode = SILENT;
+    stats_stop();
     tail_frames = fault ? 0 : audio_tail(audio_half(1));
 }
 static Word write_tail(void)
@@ -898,7 +839,7 @@ static Word write_tail(void)
     clear_words(p + words, n * SECTOR - words);
     if (!append_audio(p, words))
         return SD_FAIL;
-    current.size -= (U32)(n * SECTOR - words) * 2;
+    file_remove_bytes(&current, (U32)(n * SECTOR - words) * 2);
     frames += tail_frames;
     return GOOD;
 }
@@ -937,15 +878,13 @@ Word end_take(void)
     if (!io_error && (!sync_info() || !scan_takes()))
         result = SD_FAIL;
     media_recording(0);
-    if (result) {
-        scan_release();
-        scan_state = SCAN_PENDING;
-    }
+    if (result)
+        scan_restart();
     return result;
 }
 static Word open_part(Word id, Word index)
 {
-    Word fmt, four, bytes;
+    Word fmt, four;
     name_audio(path, id, index, active_wv);
     if (!read_open(&reader, path))
         return index && !io_error ? LIMIT : BAD_WAV;
@@ -958,7 +897,7 @@ static Word open_part(Word id, Word index)
         active_wv = type;
         fmt = wv_profile(block);
         frames = little(block, 12);
-        if ((reader.file.size & 511) || !frames || frames > MAX32 - 96000UL || fmt == 6 ||
+        if (reader.file.size_high || (reader.file.size & 511) || !frames || frames > MAX32 - 96000UL || fmt == 6 ||
             (index && fmt != audio_format))
             return BAD_WAV;
         if (!wv_sectors(block, fmt, 0))
@@ -974,25 +913,12 @@ static Word open_part(Word id, Word index)
         part = index;
         return GOOD;
     }
-    four = little(block, 20) == 0x40001UL;
-    if (reader.file.size < 512 || little(block, 4) != reader.file.size - 8 ||
-        little(block, 16) != 16 || !match(block, 0, "RIFF") || !match(block, 8, "WAVEfmt ") ||
-        (!four && little(block, 20) != 0x20001UL) || !match(block, 504, "data") ||
-        little(block, 508) != reader.file.size - 512)
-        return BAD_WAV;
-    for (fmt = 0; fmt < 6; fmt++)
-        if (little(block, 24) == rate(fmt) &&
-            little(block, 32) == ((U32)frame_words(fmt, four) * 2 | ((U32)FRAME_WORDS(fmt) << 19)))
-            break;
-    bytes = 2 * frame_words(fmt, four);
-    if (fmt == 6 || little(block, 28) != rate(fmt) * bytes ||
+    if (!wave_header_read(block, &reader.file, &frames, &fmt, &four) ||
+        frames > MAX32 - 96000UL ||
         (index && (fmt != audio_format || four != play_four)))
         return BAD_WAV;
     audio_format = fmt;
     play_four = four;
-    frames = divide(reader.file.size - 512, bytes);
-    if (!frames || frames * bytes != reader.file.size - 512)
-        return BAD_WAV;
     part = index;
     return GOOD;
 }

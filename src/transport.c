@@ -14,8 +14,8 @@ static Action home_action(void)
             return MENU_GO_BACK;
         if (buttons.play & PLAY)
             return TOGGLE_PLAY;
-        if ((buttons.input_b & SPEED_KEY) && active_wv != WV_LOSSY)
-            return REVIEW_SPEED;
+        if (buttons.input_b & SPEED_KEY)
+            return active_wv == WV_LOSSY ? PRESS_SPEED : REVIEW_SPEED;
         if (buttons.play & PREV)
             return PLAYER_SKIP_PREV;
         if (buttons.play & NEXT)
@@ -48,6 +48,8 @@ static Action home_action(void)
         return BEGIN_PLAYBACK;
     if (buttons.input_b & WAV_KEY)
         return OPEN_FORMATS;
+    if (buttons.input_b & SPEED_KEY)
+        return PRESS_SPEED;
     return MENU_POLL;
 }
 

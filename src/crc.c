@@ -39,16 +39,22 @@ static U32 multiply(U32 x, U32 y)
 }
 /* The header length is only known at close. Fold it into the incremental
  * PCM checksum without re-reading the recording. */
-U32 combine(U32 crc, U32 other, U32 bytes)
+U32 combine_large(U32 crc, U32 other, U32 bytes, Word high)
 {
     U32 power = 0x00800000UL;
-    while (bytes) {
+    while (bytes || high) {
         if (bytes & 1)
             crc = multiply(power, crc);
         power = multiply(power, power);
-        bytes >>= 1;
+        bytes = (bytes >> 1) | ((U32)(high & 1) << 31);
+        high >>= 1;
     }
     return crc ^ other;
+}
+
+U32 combine(U32 crc, U32 other, U32 bytes)
+{
+    return combine_large(crc, other, bytes, 0);
 }
 
 /* Store each CRC half in the SD word byte order. This removes the
@@ -77,16 +83,17 @@ Word verify_tables(void)
     return 1;
 }
 
-#define LOOK(row, index) (*(const U32 *)(Word)((Word)(U32)lut[row] + ((Word)(index) << 1)))
+/* The DSP keeps the four table bases in address registers for the whole
+ * slice. Its block-repeat counter takes the number of pairs minus one. */
+extern U32 verify_pairs(U32 crc, const Word *p, Word repeat, const U32 *rows);
 
 U32 verify_crc(U32 crc, const Word *p, Word words)
 {
     Word n = words >> 1;
     crc = flip(~crc);
-    while (n--) {
-        Word x = *p++ ^ (Word)crc, y = *p++ ^ (Word)(crc >> 16);
-        crc = LOOK(1, x & 255) ^ LOOK(3, y & 255) ^
-              LOOK(0, x >> 8) ^ LOOK(2, y >> 8);
+    if (n) {
+        crc = verify_pairs(crc, p, n - 1, lut[0]);
+        p += words & 0xfffe;
     }
     crc = ~flip(crc);
     return (words & 1) ? crc_words(crc, p, 1) : crc;

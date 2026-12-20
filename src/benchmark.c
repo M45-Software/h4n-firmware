@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: MIT */
+#include "exfat.h"
+#include "exfat_log.h"
 #include "ui.h"
 #include "fat_internal.h"
 
@@ -27,6 +29,11 @@ static Word pass(Reader *r, Word reading)
             if (!read_data(r, slot(1), BURST))
                 return SD_FAIL;
         } else {
+            if (exfat_mounted && r->file.size && exfat_log_headroom() < 3 * BURST + 12) {
+                clear_words(block, SECTOR);
+                if (!publish(&r->file, scratch, r->file.size + 512, block))
+                    return SD_FAIL;
+            }
             if (writable(BURST, 1) != BURST)
                 return cancelled ? CANCELLED : full ? NO_SPACE : SD_FAIL;
             if (!append_data(&r->file, p, BURST))

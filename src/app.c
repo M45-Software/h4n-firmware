@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "exfat.h"
 #include "ui.h"
 #include "preferences.h"
 Word page, debug_page, shutdown_count, buffer_percent, checking;
@@ -226,6 +227,8 @@ static void report(Word err)
 static void busy(const char *s)
 {
     message = s;
+    if (s == verifying_wav)
+        verify_tenths = 0; /* First frame precedes the first read. */
     progress_percent = progress_number = 0;
     show(BUSY_PAGE);
     progress_poll = progress_time = number_time = ticks;
@@ -699,10 +702,8 @@ static void menu_input(Action a)
     case SAVE_TOGGLE:
         if (nav.items[nav.index].action == EDIT_JACK)
             apply_jacks();
-        if (nav.items[nav.index].setting == &auto_cleanup) {
-            scan_release();
-            scan_state = SCAN_PENDING;
-        }
+        if (nav.items[nav.index].setting == &auto_cleanup)
+            scan_restart();
         preferences_request();
         break;
     default:
@@ -731,20 +732,26 @@ static void sd_input(Action key)
             result(speed_test);
         return;
     }
-    if (a == SD_BACK)
+    if (a == SD_BACK) {
+        if (page != SD_PAGE)
+            cursor = 1;
         show(page == SD_PAGE ? MENU_PAGE : SD_PAGE);
+    }
     if (a == MENU_RETURN_HOME)
         show(HOME);
-    if (a == SD_SHOW_REVIEW || a == SD_SHOW_CONFIRM) {
-        show(a == SD_SHOW_REVIEW ? REVIEW_PAGE : CONFIRM_PAGE);
+    if (a == SD_SHOW_REVIEW) {
+        cursor = recommend_exfat();
+        show(REVIEW_PAGE);
     }
+    if (a == SD_SHOW_CONFIRM)
+        show(CONFIRM_PAGE);
     if (a == SD_REVALIDATE) {
         if (!memory_ok()) {
             result(NOTICE_SDRAM_ERROR);
             return;
         }
         busy(formatting);
-        if (format_card()) {
+        if (cursor ? format_exfat_card() : format_card()) {
             result(NOTICE_FORMAT_COMPLETE);
         } else
             result(NOTICE_FORMAT_FAILED);
@@ -921,6 +928,10 @@ static void dispatch(void)
     Action key = control_action();
     if (mount_pending)
         return; /* Never act on a menu hidden by the card check. */
+    if (key == PRESS_SPEED && (page == HOME || page == FILES_PAGE || page == DETAILS_PAGE)) {
+        show_level(mode == LISTEN || mode == PAUSED ? LEVEL_FIXED_SPEED : LEVEL_PLAY_FIRST);
+        return;
+    }
     if ((key == LOWER_VOLUME || key == RAISE_VOLUME || key == LOWER_GAIN || key == RAISE_GAIN) &&
         (page == HOME || page == MENU_PAGE || page == FILES_PAGE ||
          page == WAV_PAGE || page == SD_PAGE || page == FOLDER_PAGE ||
@@ -930,6 +941,8 @@ static void dispatch(void)
         return;
     }
     if (page == HOME) {
+        if (key == BEGIN_TAKE && level_overlay == LEVEL_PLAY_FIRST)
+            level_overlay = LEVEL_NONE;
         home_input(key);
         return;
     }
@@ -1218,11 +1231,13 @@ void step(void)
         if (stamina && mode == CAPTURE && !led_failed &&
             TICKS(pulse_start) >= (sent_flags & LED_REC ? STAMINA_PULSE_MS : STAMINA_PERIOD_MS))
             update_leds();
-        /* One bounded read in spare audio time. Only monitor can reclaim. */
+        /* Idle reads yield to pump() and panel deadlines after each slice.
+         * Keep the spacing between reclaim writes and during transport. */
         if (mounted && auto_cleanup && scan_state < SCAN_DONE &&
             (page == HOME || page == SD_PAGE) && !shutdown_count && !panel_warning &&
             !mount_pending && TICKS(last_poll) < RATE_POLL_MS - 3 &&
-            TICKS(last_scan) >= (mode == MONITOR ? 2 : 8) && scan_ready()) {
+            (mode == MONITOR ? (scan_state < SCAN_RECLAIM || TICKS(last_scan) >= 2)
+                             : TICKS(last_scan) >= 8) && scan_ready()) {
             Word before = scan_state;
             scan_slice();
             last_scan = ticks;

@@ -41,7 +41,8 @@ static const MenuItem record_play_items[] = {
     {"Include checksums", SAVE_TOGGLE, &checksums},
     {"Time alert", EDIT_ALERT, 0},
     {"Auto cleanup", SAVE_TOGGLE, &auto_cleanup},
-    {"Keep pitch", SAVE_TOGGLE, &keep_pitch}
+    {"Keep pitch", SAVE_TOGGLE, &keep_pitch},
+    {"Split at 4 GB", SAVE_TOGGLE, &force_split_4gb}
 };
 static const MenuItem display_items[] = {
     {"Backlight", EDIT_LIGHT, 0},

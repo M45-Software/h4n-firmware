@@ -11,7 +11,7 @@ static Word requested, parts[7], duplicates;
 static U32 part_sectors;
 Word take_wv, take_parts;
 
-static void index_part(const Word *buf, Word off)
+static void index_part(const Word *buf, Word off, Word size_high)
 {
     char stem[12];
     Word k, d, wv = match(buf, off + 8, "WV ");
@@ -40,9 +40,13 @@ static void index_part(const Word *buf, Word off)
         duplicates = 1;
     parts[k >> 4] |= 1u << (k & 15);
     size = little(buf, off + 28);
-    part_sectors += (size >> 9) + !!(size & 511);
+    U32 sectors = ((U32)size_high << 23) + (size >> 9) + !!(size & 511);
+    if (sectors > MAX32 - part_sectors)
+        duplicates = 1;
+    else
+        part_sectors += sectors;
 }
-static void index_take(const Word *buf, Word off)
+static void index_take(const Word *buf, Word off, Word playable)
 {
     Word i, d, id = 0;
     if (octet(buf, off) != 'T')
@@ -56,7 +60,7 @@ static void index_take(const Word *buf, Word off)
     if (!id)
         return;
     reserved[id >> 4] |= 1u << (id & 15);
-    if ((match(buf, off + 5, "   WAV") || match(buf, off + 5, "   WV ")) &&
+    if (playable && (match(buf, off + 5, "   WAV") || match(buf, off + 5, "   WV ")) &&
         !(takes[id >> 4] & (1u << (id & 15)))) {
         takes[id >> 4] |= 1u << (id & 15);
         if (id > disk.last)
@@ -64,12 +68,17 @@ static void index_take(const Word *buf, Word off)
         ++count;
     }
 }
-void index_audio_file(const Word *buf, Word off)
+void reserve_take_name(const Word *buf)
+{
+    if (!requested)
+        index_take(buf, 0, 0);
+}
+void index_audio_file(const Word *buf, Word off, Word size_high)
 {
     if (requested)
-        index_part(buf, off);
+        index_part(buf, off, size_high);
     else {
-        index_take(buf, off);
+        index_take(buf, off, 1);
         if (disk.files < 65535u)
             ++disk.files;
     }

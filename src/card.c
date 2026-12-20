@@ -18,6 +18,10 @@ Action sd_keys(Action key)
             return mounted && !cursor ? SD_TEST : SD_SHOW_REVIEW;
         return MENU_POLL;
     }
+    if (page == REVIEW_PAGE && (key == MENU_UP || key == MENU_DOWN)) {
+        cursor = key == MENU_DOWN;
+        return REDRAW_MENU;
+    }
     if (key == PRESS_REC) {
         if (page == REVIEW_PAGE)
             return SD_SHOW_CONFIRM;

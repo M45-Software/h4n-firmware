@@ -4,8 +4,25 @@
 #include "system.h"
 typedef struct {
     U32 first, size, entry;
-    Word offset, attr;
+    Word offset, attr, size_high;
 } File;
+/* A 32-bit sector address bounds the usable part of a 64-bit file
+ * length. Store the high word explicitly on the 16-bit DSP. */
+static inline U32 file_sectors(const File *f)
+{
+    return ((U32)f->size_high << 23) + (f->size >> 9) + !!(f->size & 511u);
+}
+static inline void file_add_bytes(File *f, U32 bytes)
+{
+    U32 old = f->size;
+    f->size += bytes;
+    f->size_high += f->size < old;
+}
+static inline void file_remove_bytes(File *f, U32 bytes)
+{
+    f->size_high -= f->size < bytes;
+    f->size -= bytes;
+}
 typedef struct {
     File file;
     U32 cluster, remaining;
@@ -33,6 +50,7 @@ void unmount(void);
 enum { SCAN_PENDING, SCAN_CLEAR, SCAN_TREE, SCAN_FAT, SCAN_RECLAIM, SCAN_DONE, SCAN_FAILED };
 extern Word scan_state;
 extern U32 orphan_clusters, freed_clusters;
+void scan_restart(void);
 void scan_slice(void);
 void scan_card_detect(Word present);
 void scan_release(void);
@@ -62,6 +80,7 @@ U32 recording_sectors(void);
 Word writable(Word n, Word w);
 Word append_data(File *f, const Word *data, Word n);
 Word publish(File *f, const char *name, U32 size, const Word *header);
+Word publish_large(File *f, const char *name, U32 size, Word size_high, const Word *header);
 Word save_small(const char *name, const Word *p, Word length);
 Word sync_info(void);
 void lookahead(void);

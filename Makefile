@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Original Zoom H4n, 0.6.119
+# Original Zoom H4n, 0.6.131
 TI_CGT ?= /opt/ti/ti-cgt-c5500_4.4.1
 VOICE_MODEL ?= $(wildcard assets/v27.dat)
 TI := $(abspath $(TI_CGT))
@@ -25,7 +25,7 @@ MODEL_SHA := 03f2490d6460b90a90b993ea0805831a25a981d6c06f4d36118f67dec747e3f1
 endif
 SMALL += src/player.c src/card.c src/transport.c src/leds.c
 FAST := $(filter-out $(SMALL),$(CORE)) $(DRIVERS)
-OBJECTS := start.obj $(notdir $(CORE:.c=.obj) $(DRIVERS:.c=.obj)) artwork.obj $(MODEL:.asm=.obj)
+OBJECTS := start.obj verify_pairs.obj $(notdir $(CORE:.c=.obj) $(DRIVERS:.c=.obj)) artwork.obj $(MODEL:.asm=.obj)
 HEADERS := $(wildcard src/*.h target/*.h voice/*.h)
 
 .PHONY: all check
@@ -55,12 +55,12 @@ $(OUT)/model.asm: tools/model.c Makefile | $(OUT) check-model
 	$(OUT)/model < "$(VOICE_MODEL)" > $@
 endif
 
-$(OUT)/revision.h: $(CORE) $(DRIVERS) $(HEADERS) $(wildcard assets/*) target/start.asm target/memory.cmd Makefile | $(OUT)
+$(OUT)/revision.h: $(CORE) $(DRIVERS) $(HEADERS) $(wildcard assets/*) target/start.asm target/verify_pairs.asm target/memory.cmd Makefile | $(OUT)
 ifeq ($(MODEL),)
 	@id=$$(sha256sum $^ | sha256sum | cut -c1-8 | tr a-f A-F); \
 	printf '#define BUILD_ID "%s"\n' "$$id" > $@
 else
-	printf '#define BUILD_ID "F2622669"\n' > $@
+	printf '#define BUILD_ID "E0C6C832"\n' > $@
 endif
 
 $(OUT)/start.asm: target/start.asm src/layout.h Makefile | $(OUT)
@@ -69,9 +69,9 @@ $(OUT)/start.asm: target/start.asm src/layout.h Makefile | $(OUT)
 $(OUT)/memory.cmd: target/memory.cmd src/layout.h Makefile | $(OUT)
 	$(CC) -E -P $(CPP_FLAGS) -Isrc -x c $< -o $@
 
-$(OUT)/recorder.out: $(CORE) $(DRIVERS) $(HEADERS) $(addprefix $(OUT)/,$(MODEL)) \
+$(OUT)/recorder.out: target/verify_pairs.asm $(CORE) $(DRIVERS) $(HEADERS) $(addprefix $(OUT)/,$(MODEL)) \
                      $(OUT)/revision.h $(OUT)/artwork.h $(OUT)/artwork.c $(OUT)/start.asm $(OUT)/memory.cmd
-	cd $(OUT) && cl55 $(DSP_FLAGS) -c $(addprefix ../../,$(FAST)) artwork.c start.asm $(MODEL)
+	cd $(OUT) && cl55 $(DSP_FLAGS) -c $(addprefix ../../,$(FAST)) artwork.c start.asm ../../target/verify_pairs.asm $(MODEL)
 	cd $(OUT) && cl55 $(DSP_FLAGS) -ms2 -c $(addprefix ../../,$(SMALL))
 	cd $(OUT) && lnk55 -e entry -m recorder.map -o recorder.out $(OBJECTS) memory.cmd "$(TI)/lib/rts55x.lib"
 

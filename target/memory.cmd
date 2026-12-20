@@ -28,7 +28,9 @@ SECTIONS {
 #ifdef WITH_SPEECH
   .voice_tables > CODE
 #endif
+  .exfat_table > CODE
   .text > CODE
+  .report_text : { record_stats.obj(.const) } > CODE
   .const > DATA
   .switch > DATA
   .bss > DATA

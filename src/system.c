@@ -3,7 +3,7 @@
 #include <string.h>
 volatile Word backlight, checksums, debug_info, four_track, wavpack;
 volatile Word jack_type[2];
-volatile Word auto_cleanup, keep_pitch, battery_saver, link_inputs, clip_leds;
+volatile Word auto_cleanup, keep_pitch, battery_saver, link_inputs, clip_leds, force_split_4gb;
 volatile Word focus, choice, choice_four, choice_wv;
 volatile Word browser, cursor, count, absent, mounted, unsupported;
 volatile Word volume, output_on, ticks;

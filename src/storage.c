@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: MIT */
+#include "exfat.h"
+#include "exfat_log.h"
 #include "wv.h"
 #include "preferences.h"
 #include "fat_internal.h"
@@ -21,6 +23,8 @@ static Word buf[SECTOR];
 #pragma DATA_SECTION(signature, ".media_index")
 static Word signature[SECTOR];
 static Word identified, run_length;
+static U32 exfat_boot_hash(Word *p);
+static File exfat_folder;
 Word scan_state;
 U32 orphan_clusters, freed_clusters;
 
@@ -38,7 +42,7 @@ static Word valid(U32 c)
 }
 static U32 first(U32 c)
 {
-    return data + ((c - 2) << shift);
+    return exfat_mounted ? exfat_first(c) : data + ((c - 2) << shift);
 }
 static Word index_of(U32 c)
 {
@@ -46,7 +50,26 @@ static Word index_of(U32 c)
 }
 static U32 fat_value(const Word *p, Word k)
 {
-    return little(p, k) & MASK;
+    /* FAT entries are aligned. Swap the bytes within each SD word. */
+    Word lo = p[k >> 1], hi = p[(k >> 1) + 1];
+    return (lo >> 8) | (U32)(Word)(lo << 8) |
+           ((U32)(hi >> 8) << 16) | ((U32)(hi & 15) << 24);
+}
+
+/* The high nibble of the last byte is reserved, even on a free entry.
+ * Test packed SD words directly without constructing a 32-bit link. */
+static inline Word free_entry(const Word *p)
+{
+    return !(p[0] | (p[1] & 0xff0fu));
+}
+static Word free_run(const Word *p, Word n)
+{
+    Word left = n;
+    while (left && free_entry(p)) {
+        p += 2;
+        --left;
+    }
+    return n - left;
 }
 /* FAT32 reserves the high nibble. Preserve it on allocation and release. */
 static void set_link(Word offset, U32 next)
@@ -59,6 +82,8 @@ static Word write_mirrors(U32 a)
 }
 static U32 link_of(U32 c)
 {
+    if (exfat_mounted)
+        return exfat_next(c);
     U32 a = fat + (c >> FAT_SHIFT);
     if (!valid(c)) {
         io_error = 1;
@@ -91,6 +116,8 @@ static Word write_info(U32 free_count)
 }
 Word sync_info(void)
 {
+    if (exfat_mounted)
+        return !io_error;
     if (dirty && !write_info(disk.available))
         return 0;
     dirty = 0;
@@ -103,6 +130,14 @@ static Word chain(U32 c, Word n, U32 next, Word fresh)
     Word i, j, k;
     if (!valid(c) || !n || (c >> FAT_SHIFT) != ((c + n - 1) >> FAT_SHIFT) || !valid(c + n - 1))
         return 0;
+    if (exfat_mounted) {
+        if (!exfat_log_ensure() || (fresh && !exfat_allocate_run(c, n)) ||
+            !exfat_set_links(c, n, next == MASK ? MAX32 : next))
+            return 0;
+        if (fresh)
+            disk.next = valid(c + n) ? c + n : 2;
+        return 1;
+    }
     if (!dirty && !write_info(MAX32))
         return 0;
     dirty = 1;
@@ -154,7 +189,8 @@ void lookahead(void)
         Run *r = &runs[(head + queued) & 127];
         r->start = scan;
         r->n = 0;
-        while (left && valid(scan) && (scan >> FAT_SHIFT) == page && !link_of(scan)) {
+        while (left && valid(scan) && (scan >> FAT_SHIFT) == page &&
+               (exfat_mounted ? exfat_cluster_free(scan) : !link_of(scan))) {
             ++r->n;
             ++scan;
             --left;
@@ -344,11 +380,25 @@ static Word visit(U32 c)
     return 1;
 }
 
+void scan_restart(void)
+{
+    scan_release();
+    scan_state = exfat_mounted ? SCAN_DONE : SCAN_PENDING;
+}
+
 void scan_slice(void)
 {
     Word *dir = slot(2), *stack = dir + SECTOR;
     Word budget = 1024, read = 0, start = ticks;
+    /* A slice never retains cache pointers across a yield or a write. */
+    const Word *links = 0;
+    U32 page = MAX32;
     Word live = mode == CAPTURE || mode == LISTEN || mode == PAUSED;
+    /* FAT32 reclamation must never interpret exFAT directory or bitmap data. */
+    if (exfat_mounted) {
+        scan_state = SCAN_DONE;
+        return;
+    }
     if ((!auto_cleanup && !delete_check) || scan_state >= SCAN_DONE || !mounted || absent || io_error)
         return;
     if (live && (disk.clusters > SCAN_CLUSTERS - 2 || scan_state == SCAN_RECLAIM))
@@ -399,11 +449,11 @@ void scan_slice(void)
         scan_state = SCAN_TREE;
         return;
     }
-    while (budget--) {
+    while (budget) {
         U32 a, next;
-        const Word *links;
         if (!(budget & 63) && TICKS(start) >= 2)
             return;
+        --budget;
         if (scan_state == SCAN_TREE && item < disk.spc * 16u) {
             Word off = (item & 15) * 32, name, attr;
             a = first(current) + (item >> 4);
@@ -441,11 +491,14 @@ void scan_slice(void)
             continue;
         }
         a = fat + (current >> FAT_SHIFT);
-        links = media_fat(a, &read, scan_state == SCAN_FAT && copies == 2);
-        if (!links) {
-            if (io_error)
-                goto failed;
-            return;
+        if (page != a) {
+            links = media_fat(a, &read, scan_state == SCAN_FAT && copies == 2);
+            if (!links) {
+                if (io_error)
+                    goto failed;
+                return;
+            }
+            page = a;
         }
         next = fat_value(links, index_of(current));
         if (scan_state == SCAN_FAT) {
@@ -454,9 +507,20 @@ void scan_slice(void)
              * storage. A pointer outside the volume invalidates the walk. */
             if (next && next < 0x0ffffff0UL && !valid(next))
                 goto failed;
-            if (!next)
-                ++free_count;
-            if ((next >= END || valid(next)) && !(*bitmap_word(bit) & (1u << (bit & 15)))) {
+            if (!next) {
+                /* Stop at the sector, bitmap window or next time check.
+                 * Charge every skipped link to this slice's work budget. */
+                Word pos = (Word)current & (FAT_ENTRIES - 1);
+                Word extra = FAT_ENTRIES - 1 - pos;
+                if (extra > (budget & 63))
+                    extra = budget & 63;
+                if (extra >= limit - current)
+                    extra = (Word)(limit - current - 1);
+                extra = free_run(links + 2 * (pos + 1), extra);
+                free_count += 1 + extra;
+                budget -= extra;
+                current += extra;
+            } else if ((next >= END || valid(next)) && !(*bitmap_word(bit) & (1u << (bit & 15)))) {
                 Word pos = (Word)current & (FAT_ENTRIES - 1);
                 Word *p;
                 /* Leave the cursor on this cluster until audio releases
@@ -505,6 +569,7 @@ void scan_slice(void)
             current |= (U32)stack[--depth] << 16;
         } else {
             current = window ? window : 2;
+            page = MAX32; /* The tree read did not validate the mirror. */
             scan_state = SCAN_FAT;
         }
     }
@@ -519,14 +584,12 @@ failed:
 /* Initialize a directory cluster before exposing it through a link. */
 static U32 directory_cluster(U32 tail)
 {
-    Word i, one = 1;
+    Word one = 1;
     U32 c = reserve_run(&one);
     if (!c || !chain(c, 1, MASK, 1))
         return 0;
-    clear_words(buf, SECTOR);
-    for (i = 0; i < disk.spc; i++)
-        if (!wr(first(c) + i))
-            return 0;
+    if (!media_zero_directory(first(c), buf))
+        return 0;
     if (tail && !chain(tail, 1, c, 0))
         return 0;
     return c;
@@ -538,6 +601,7 @@ static U32 new_folder(U32 page, Word offset, const char *alias)
     U32 c = directory_cluster(0);
     if (!c)
         return 0;
+    clear_words(buf, SECTOR);
     dir_entry(buf, 0, ".          ", 16, c, 0);
     dir_entry(buf, 32, "..         ", 16, 0, 0);
     if (!wr(first(c)) || !rd(page))
@@ -552,7 +616,7 @@ static Word lookup(U32 c, const char *name, File *f, Word create)
     U32 hops = 0;
     Word i, j;
     f->entry = f->first = f->size = 0;
-    f->attr = f->offset = 0;
+    f->attr = f->offset = f->size_high = 0;
     Word lfn = 0;
     while (valid(c) && hops++ < disk.clusters) {
         U32 next;
@@ -599,7 +663,7 @@ static Word lookup(U32 c, const char *name, File *f, Word create)
                 lfn = 0;
                 if (!name) {
                     if (!(attr & 24))
-                        index_audio_file(buf, j);
+                        index_audio_file(buf, j, 0);
                 } else if (match(buf, j, name)) {
                     f->entry = a;
                     f->offset = j;
@@ -631,10 +695,15 @@ static Word lookup(U32 c, const char *name, File *f, Word create)
 void enumerate_takes(void)
 {
     File f;
-    lookup(disk.dir, 0, &f, 0);
+    if (exfat_mounted)
+        exfat_find(&exfat_folder, 0, &f);
+    else
+        lookup(disk.dir, 0, &f, 0);
 }
 void unmount(void)
 {
+    exfat_mounted = 0;
+    exfat_stop_writes();
     media_volume(0, 0, 0, 0);
     scan_state = SCAN_PENDING;
     freed_clusters = orphan_clusters = 0;
@@ -723,6 +792,11 @@ static void cache_title(Word folder, const char *s)
 void folder_title(char *s, Word folder)
 {
     Word i;
+    if (exfat_mounted) {
+        if (!exfat_folder_title(folder, s))
+            folder_name(s, folder);
+        return;
+    }
     if (!octet(titles[folder],0)) {
         folder_name(s,folder);
         return;
@@ -983,6 +1057,16 @@ static Word save_folder_name(const char *s, Word creating)
     if (!strcmp(s,"CON") || !strcmp(s,"PRN") || !strcmp(s,"AUX") || !strcmp(s,"NUL") ||
         (len==4 && s[3]>='1' && s[3]<='9' && (!strncmp(s,"COM",3) || !strncmp(s,"LPT",3))))
         return NAME_INVALID;
+    if (exfat_mounted) {
+        Word result, selected;
+        if (!same_medium())
+            return NAME_IO;
+        result = exfat_edit_folder(s, creating, disk.folder, &selected);
+        if (result != NAME_OK)
+            return result;
+        reset_runs();
+        return select_folder(selected) ? NAME_OK : NAME_IO;
+    }
     memset(&r,0,sizeof r);
     r.creating=creating;
     r.folder=creating ? 0 : disk.folder;
@@ -1031,7 +1115,12 @@ static Word load_folder(Word folder)
     char name[12];
     U32 dir = 0;
     folder_entry(name, folder);
-    if (lookup(disk.root, name, &f, 0)) {
+    if (exfat_mounted) {
+        if (exfat_load_folder(folder, &f)) {
+            exfat_folder = f;
+            dir = f.first;
+        }
+    } else if (lookup(disk.root, name, &f, 0)) {
         U32 next;
         if ((f.attr & 24) != 16 || !valid(f.first) || f.first == disk.root)
             return 0;
@@ -1053,6 +1142,15 @@ Word select_folder(Word folder)
         return 0;
     return load_folder(folder);
 }
+static Word mount_filesystem(U32 base, U32 len)
+{
+    if (!match(buf, 3, "EXFAT   "))
+        return geometry(base, len);
+    if (!exfat_mount(base, len, buf))
+        return 0;
+    exfat_mounted = 1;
+    return 1;
+}
 Word mount_card(void)
 {
     Word i, ok;
@@ -1064,13 +1162,13 @@ Word mount_card(void)
     identified = 1;
     boot_lba = backup_info = 0;
     /* BPB_TotSec32 can describe at most MAX32 sectors. */
-    ok = geometry(0, last_lba == MAX32 ? MAX32 : last_lba + 1);
-    /* Accept an unpartitioned volume or the first valid FAT32 primary. */
+    ok = mount_filesystem(0, last_lba == MAX32 ? MAX32 : last_lba + 1);
+    /* Accept an unpartitioned volume or the first supported MBR primary. */
     if (!ok && get16(signature, 510) == 0xaa55) {
         for (i = 446; i < 510; i += 16) {
             Word type = octet(signature, i + 4);
             U32 base, len;
-            if (type != 11 && type != 12)
+            if (type != 7 && type != 11 && type != 12)
                 continue;
             base = little(signature, i + 8);
             len = little(signature, i + 12);
@@ -1078,7 +1176,8 @@ Word mount_card(void)
                 continue;
             if (!rd(base))
                 return 0;
-            if (geometry(base, len)) {
+            if ((type == 7 ? match(buf, 3, "EXFAT   ") : !match(buf, 3, "EXFAT   ")) &&
+                mount_filesystem(base, len)) {
                 boot_lba = base;
                 ok = 1;
                 break;
@@ -1089,8 +1188,27 @@ Word mount_card(void)
         unsupported = 1;
         return 0;
     }
-    media_volume(boot_lba, fat, fat_size, copies);
-    if (auto_cleanup && memory_ok())
+    if (exfat_mounted) {
+        /* Replay can clear VolumeDirty. Capture the identity only once
+         * the final boot sector is back on the card. */
+        if (!rd(boot_lba))
+            return 0;
+        if (!boot_lba)
+            copy_words(signature, buf, SECTOR);
+        boot_hash = exfat_boot_hash(buf);
+        for (shift = 0; (1u << shift) != disk.spc; ++shift) {
+        }
+        scan_state = SCAN_DONE;
+        mounted = 1;
+        disk.next = 2;
+        if (!exfat_scan_folders() || !load_folder(preferred_folder)) {
+            unmount();
+            return 0;
+        }
+        reset_runs();
+        return 1;
+    }
+    if (media_volume(boot_lba, fat, fat_size, copies) && auto_cleanup)
         media_expand();
     boot_hash = crc_words(0, buf, SECTOR);
     disk.next = 2;
@@ -1109,25 +1227,35 @@ Word mount_card(void)
     }
     /* Count free clusters when FSInfo has no valid free count. */
     if (disk.available == MAX32) {
-        U32 c;
+        U32 c = 2, end = disk.clusters + 2;
+        Word pending = 0;
         disk.available = 0;
         progress_begin(disk.clusters);
-        for (c = 2; valid(c); c++) {
-            if (!link_of(c)) {
-                if (!disk.available)
-                    disk.next = c;
-                ++disk.available;
+        while (c < end) {
+            const Word *p = media_fat(fat + (c >> FAT_SHIFT), 0, 0);
+            Word n = FAT_ENTRIES - ((Word)c & (FAT_ENTRIES - 1));
+            Word i, count = 0;
+            if (!p)
+                return 0;
+            if (n > end - c)
+                n = (Word)(end - c);
+            p += index_of(c) >> 1;
+            for (i = 0; i < n; ++i, p += 2) {
+                if (free_entry(p)) {
+                    if (!count && !disk.available)
+                        disk.next = c + i;
+                    ++count;
+                }
             }
-            /* IDs start at 2, so cluster 257 completes the first group. */
-            if ((c & 255) == 1)
-                progress_advance(256);
-            if (io_error || cancelled)
-                return 0;
-        }
-        if (disk.clusters & 255) {
-            progress_advance((Word)(disk.clusters & 255));
-            if (cancelled)
-                return 0;
+            disk.available += count;
+            c += n;
+            pending += n;
+            if (!(c & 255) || c == end) {
+                progress_advance(pending);
+                pending = 0;
+                if (io_error || cancelled)
+                    return 0;
+            }
         }
     }
     if (!inspect_names(0,0))
@@ -1140,16 +1268,34 @@ Word mount_card(void)
     reset_runs();
     return 1;
 }
+static U32 exfat_boot_hash(Word *p)
+{
+    Word flags = p[53], usage = octet(p, 112);
+    U32 digest;
+    p[53] = 0;
+    put(p, 112, 0);
+    digest = crc_words(0, p, SECTOR);
+    p[53] = flags;
+    put(p, 112, usage);
+    return digest;
+}
+
 Word same_medium(void)
 {
     Word i;
     if (!identified || absent || !sd_identity() || !rd(0))
         goto changed;
-    for (i = 0; i < SECTOR; i++)
-        if (signature[i] != buf[i])
+    if (exfat_mounted && !boot_lba) {
+        if (exfat_boot_hash(buf) != boot_hash)
             goto changed;
-    if (mounted && boot_lba && (!rd(boot_lba) || crc_words(0, buf, SECTOR) != boot_hash))
-        goto changed;
+    } else {
+        for (i = 0; i < SECTOR; i++)
+            if (signature[i] != buf[i])
+                goto changed;
+        if (mounted && boot_lba && (!rd(boot_lba) ||
+            (exfat_mounted ? exfat_boot_hash(buf) : crc_words(0, buf, SECTOR)) != boot_hash))
+            goto changed;
+    }
     return 1;
 changed:
     unmount();
@@ -1162,6 +1308,25 @@ Word create_take_dir(void)
     U32 c;
     if (!mounted)
         return 0;
+    if (exfat_mounted) {
+        if (!disk.dir) {
+            folder_entry(name, disk.folder);
+            if (exfat_find(0, name, 0) || io_error || cancelled)
+                return 0;
+        }
+        if (!exfat_writes_enabled) {
+            if (!exfat_prepare_write())
+                return 0;
+            reset_runs();
+        }
+        if (disk.dir)
+            return 1;
+        if (!exfat_create_take_directory(name, &exfat_folder) || !exfat_scan_folders())
+            return 0;
+        disk.dir = exfat_folder.first;
+        reset_runs();
+        return 1;
+    }
     if (disk.dir)
         return 1;
     folder_entry(name, disk.folder);
@@ -1175,7 +1340,9 @@ Word create_take_dir(void)
 }
 Word find_file(const char *s, File *f)
 {
-    return disk.dir && lookup(disk.dir, s, f, 0) && !(f->attr & 24) && valid(f->first);
+    return disk.dir &&
+        (exfat_mounted ? exfat_find(&exfat_folder, s, f) : lookup(disk.dir, s, f, 0)) &&
+        !(f->attr & 24) && valid(f->first);
 }
 Word read_open(Reader *r, const char *s)
 {
@@ -1183,8 +1350,12 @@ Word read_open(Reader *r, const char *s)
         return 0;
     r->cluster = r->file.first;
     r->offset = 0;
-    r->remaining = (r->file.size >> 9) + !!(r->file.size & 511);
+    r->remaining = file_sectors(&r->file);
     return 1;
+}
+static U32 read_link(Reader *r)
+{
+    return r->file.attr & FILE_CONTIGUOUS ? r->cluster + 1 : link_of(r->cluster);
 }
 /* Advance via FAT links without transferring skipped audio. */
 Word skip_sectors(Reader *r, U32 n)
@@ -1194,8 +1365,13 @@ Word skip_sectors(Reader *r, U32 n)
     r->remaining -= n;
     Word budget = 64;
     n += r->offset;
+    if ((r->file.attr & FILE_CONTIGUOUS) && n > disk.spc) {
+        U32 advance = (n - 1) >> shift;
+        r->cluster += advance;
+        n -= advance << shift;
+    }
     while (n > disk.spc) {
-        r->cluster = link_of(r->cluster);
+        r->cluster = read_link(r);
         if (!valid(r->cluster) || io_error)
             return 0;
         n -= disk.spc;
@@ -1217,7 +1393,7 @@ Word read_run(Reader *r, Word *dst, Word n)
     if (!n || n > r->remaining)
         return 0;
     if (r->offset == disk.spc) {
-        r->cluster = link_of(r->cluster);
+        r->cluster = read_link(r);
         r->offset = 0;
     }
     if (!valid(r->cluster))
@@ -1228,7 +1404,7 @@ Word read_run(Reader *r, Word *dst, Word n)
         chunk = n;
     r->offset += chunk;
     while (chunk < n && r->offset == disk.spc && valid(r->cluster + 1) &&
-           link_of(r->cluster) == r->cluster + 1) {
+           read_link(r) == r->cluster + 1) {
         ++r->cluster;
         r->offset = n - chunk < disk.spc ? n - chunk : disk.spc;
         chunk += r->offset;
@@ -1286,15 +1462,25 @@ U32 recording_sectors(void)
 }
 void close_writer(void)
 {
+    if (exfat_mounted && exfat_writes_enabled && exfat_log_pending()) {
+        exfat_stop_writes();
+        io_error = 1; /* Remount and replay before permitting another writer. */
+    }
     run_length = 0;
     reset_runs();
 }
-static Word flush_tail(void)
+static Word flush_tail(File *f)
 {
     if (!run_length)
         return 1;
-    if (!chain(run_start, run_length, MASK, 1) || (committed && !chain(committed, 1, run_start, 0)))
+    if (exfat_mounted && (f->attr & FILE_CONTIGUOUS)) {
+        if (!exfat_log_ensure() || !exfat_allocate_run(run_start, run_length))
+            return 0;
+        disk.next = valid(tail + 1) ? tail + 1 : 2;
+    } else if (!chain(run_start, run_length, MASK, 1) ||
+               (committed && !chain(committed, 1, run_start, 0))) {
         return 0;
+    }
     committed = tail;
     run_length = 0;
     return 1;
@@ -1302,9 +1488,23 @@ static Word flush_tail(void)
 Word new_file(File *f, const char *name)
 {
     Word one = 1;
-    if (run_length || !disk.dir || lookup(disk.dir, name, f, 1) || !f->entry || io_error ||
-        cancelled)
+    if (run_length || !disk.dir || io_error || cancelled)
         return 0;
+    if (exfat_mounted) {
+        if (!exfat_writes_enabled || exfat_find(&exfat_folder, name, 0) ||
+            io_error || cancelled)
+            return 0;
+        if (!exfat_entry_slot(&exfat_folder, f)) {
+            if (!exfat_grow_directory(&exfat_folder) ||
+                !exfat_entry_slot(&exfat_folder, f))
+                return 0;
+            reset_runs();
+        }
+        f->size = f->size_high = 0;
+        f->attr = 32 | FILE_CONTIGUOUS;
+    } else if (lookup(disk.dir, name, f, 1) || !f->entry || io_error || cancelled) {
+        return 0;
+    }
     tail = f->first = run_start = reserve_run(&one);
     if (!tail)
         return 0;
@@ -1339,9 +1539,22 @@ Word append_data(File *f, const Word *p, Word n)
             U32 c = reserve_run(&clusters);
             if (!c)
                 return 0;
-            if (run_length && (c != tail + 1 || (c >> FAT_SHIFT) != (tail >> FAT_SHIFT)))
-                if (!flush_tail())
+            if (exfat_mounted && (f->attr & FILE_CONTIGUOUS) && c != tail + 1) {
+                if (!flush_tail(f) || !exfat_log_ensure() ||
+                    !exfat_materialize_extent(f->first, tail))
                     return 0;
+                f->attr &= ~FILE_CONTIGUOUS;
+            }
+            /* Contiguous exFAT files allocate bitmap bits, not FAT links.
+             * Bound the pending run to one page worth of bits, even on
+             * 512-byte clusters. Allocation handles a straddled page. */
+            Word bitmap = exfat_mounted && (f->attr & FILE_CONTIGUOUS);
+            if (run_length && (c != tail + 1 ||
+                (bitmap ? run_length > 4096u - clusters :
+                          (c >> FAT_SHIFT) != (tail >> FAT_SHIFT)))) {
+                if (!flush_tail(f))
+                    return 0;
+            }
             if (!run_length)
                 run_start = c;
             run_length += clusters;
@@ -1356,15 +1569,20 @@ Word append_data(File *f, const Word *p, Word n)
         room -= k;
         n -= k;
         p += k * SECTOR;
-        f->size += (U32)k << 9;
+        file_add_bytes(f, (U32)k << 9);
     }
     return 1;
 }
-Word publish(File *f, const char *name, U32 size, const Word *header)
+Word publish_large(File *f, const char *name, U32 size, Word size_high, const Word *header)
 {
     Word i = f->offset;
-    if (run_length && !flush_tail())
+    if ((!exfat_mounted && size_high) || (run_length && !flush_tail(f)))
         return 0;
+    if (exfat_mounted)
+        return exfat_log_ensure() &&
+            exfat_log_file(first(f->first), (Word *)header) &&
+            exfat_publish_stream(f, name, size, size_high, f->attr & FILE_CONTIGUOUS ? 3 : 1) &&
+            exfat_log_commit();
     if (!media_io(first(f->first), (Word *)header, 1, WRITE_SECTORS) || !rd(f->entry))
         return 0;
     if (octet(buf, i) && octet(buf, i) != 229 &&
@@ -1372,6 +1590,10 @@ Word publish(File *f, const char *name, U32 size, const Word *header)
         return 0;
     dir_entry(buf, i, name, 32, f->first, size);
     return wr(f->entry);
+}
+Word publish(File *f, const char *name, U32 size, const Word *header)
+{
+    return publish_large(f, name, size, 0, header);
 }
 Word save_small(const char *name, const Word *p, Word length)
 {
@@ -1414,6 +1636,17 @@ static Word remove_file(const File *f)
  * delete an old file by name, even after an interrupted test. */
 Word discard_scratch(const File *f, const char *name)
 {
+    if (exfat_mounted) {
+        File current;
+        if (!same_medium() || !find_file(name, &current) ||
+            current.entry != f->entry || current.offset != f->offset ||
+            current.first != f->first || current.size != f->size ||
+            current.size_high != f->size_high ||
+            !exfat_delete_files(&exfat_folder, &current, 1))
+            return 0;
+        reset_runs();
+        return 1;
+    }
     if (!same_medium() || !rd(f->entry) || !match(buf, f->offset, name) ||
         little(buf, f->offset + 28) != f->size || !remove_file(f))
         return 0;
@@ -1422,7 +1655,9 @@ Word discard_scratch(const File *f, const char *name)
 /* Delete only exact short file entries, never an alias for a long name. */
 static Word plain_file(const char *name, File *file)
 {
-    return find_file(name, file) && !found_lfn && !(file->attr & ~32u);
+    return find_file(name, file) &&
+        (exfat_mounted ? file->entry && !(file->attr & ~(32u | FILE_CONTIGUOUS)) :
+         !found_lfn && !(file->attr & ~32u));
 }
 Word delete_take(Word id)
 {
@@ -1434,16 +1669,20 @@ Word delete_take(Word id)
     if (mode != MONITOR || !mounted || !id || !same_medium())
         return 0;
     cancelled = 0;
-    scan_release();
-    scan_state = SCAN_PENDING;
-    delete_check = 1;
-    while (scan_state < SCAN_RECLAIM && mounted && !cancelled && !absent && !io_error) {
-        scan_slice();
-        progress();
+    if (!exfat_mounted) {
+        scan_release();
+        scan_state = SCAN_PENDING;
+        delete_check = 1;
+        while (scan_state < SCAN_RECLAIM && mounted && !cancelled && !absent && !io_error) {
+            scan_slice();
+            progress();
+        }
+        delete_check = 0;
+        if ((scan_state != SCAN_DONE && scan_state != SCAN_RECLAIM) ||
+            cancelled || !same_medium())
+            return 0;
     }
-    delete_check = 0;
-    if ((scan_state != SCAN_DONE && scan_state != SCAN_RECLAIM) || cancelled ||
-        !same_medium() || describe_take(id) != GOOD)
+    if (describe_take(id) != GOOD)
         return 0;
     for (i = 0; i < take_parts; ++i) {
         U32 expected;
@@ -1452,24 +1691,36 @@ Word delete_take(Word id)
         if (!plain_file(name, &files[n]))
             return 0;
         ++n;
-        status = read_checksum(id, i, take_wv, &expected);
-        if (status == SD_FAIL || status == CANCELLED)
-            return 0;
-        if (status == GOOD) {
+        if (exfat_mounted) {
             name_take(name, id, i, "SFV");
-            if (!plain_file(name, &files[n]))
+            if (plain_file(name, &files[n]))
+                ++n;
+        } else {
+            status = read_checksum(id, i, take_wv, &expected);
+            if (status == SD_FAIL || status == CANCELLED)
                 return 0;
-            ++n;
+            if (status == GOOD) {
+                name_take(name, id, i, "SFV");
+                if (!plain_file(name, &files[n]))
+                    return 0;
+                ++n;
+            }
         }
     }
     name_take(name, id, 0, "TXT");
     if (plain_file(name, &files[n]) &&
-        valid(files[n].first) && files[n].size >= 24 && files[n].size <= 512 &&
+        valid(files[n].first) && !files[n].size_high && files[n].size >= 24 && files[n].size <= 512 &&
         media_io(first(files[n].first), block, 1, READ_FILE_DATA) &&
-        match(block, 0, "Recording errors:\nRate: "))
+        (match(block, 0, "Recording errors:\nRate: ") || match(block, 0, "Recording stats:\nRate: ")))
         ++n;
     if (io_error || cancelled || !same_medium())
         return 0;
+    if (exfat_mounted) {
+        if (!exfat_delete_files(&exfat_folder, files, n))
+            return 0;
+        reset_runs();
+        return scan_takes();
+    }
     scan_state = SCAN_PENDING;
     reset_runs();
     if (!write_info(MAX32))

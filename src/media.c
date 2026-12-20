@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
+#include "exfat.h"
 #include "fat_internal.h"
-#include "audio.h"
+#include "record_stats.h"
 #include <string.h>
 
 /* One SD gateway and one primary FAT cache. No dirty data. A foreground
@@ -11,7 +12,7 @@ typedef char cache_fits[3584 + TAGS <= 4096 && 4096 + (2 * BURST_FAT + RECENT) *
                         128UL * SECTOR <= WORD_ADDRESS(SLOT_BYTES) ? 1 : -1];
 static U32 boot, first_fat, fat_length, span, base, foreground;
 static U32 recent[RECENT];
-static Word hand, recording;
+static Word hand, recording, buffered;
 enum { EMPTY, PRIMARY, MATCHED };
 static Word wide, retain, pages, *line;
 /* Like the metadata buffer, filled before use. */
@@ -20,17 +21,20 @@ static Word wide, retain, pages, *line;
 static Word single[SECTOR];
 static Word scratch, *tag;
 static Word *tags(void) { return slot(2) + 3584; }
+static Word *mirror_page(void) { return slot(2) + 4096 + BURST_FAT * SECTOR; }
 static Word *recent_page(Word i) { return slot(2) + 4096 + (2 * BURST_FAT + i) * SECTOR; }
 
 void scan_release(void)
 {
     pages = wide = retain = 0;
     foreground = 0;
+    hand = 0;
+    memset(recent, 0, sizeof recent);
     if (scan_state < SCAN_DONE)
         scan_state = SCAN_PENDING;
 }
 
-void media_volume(U32 start, U32 first, U32 length, Word copies)
+Word media_volume(U32 start, U32 first, U32 length, Word copies)
 {
     scan_release();
     recording = 0;
@@ -38,6 +42,10 @@ void media_volume(U32 start, U32 first, U32 length, Word copies)
     first_fat = first;
     fat_length = length;
     span = copies == 2 ? 2 * length : length;
+    /* Slot 2 is reserved even on exFAT and with FAT32 cleanup off.
+     * Only the idle FAT cache needs the rest of the audio queue. */
+    buffered = length && memory_ok();
+    return buffered;
 }
 
 /* Includes final checkpoints and sidecars after the ADC stops. */
@@ -56,8 +64,6 @@ void media_expand(void)
         wide = 1;
         retain = disk.clusters <= SCAN_CLUSTERS - 2;
         clear_words(tags(), TAGS);
-        memset(recent, 0, sizeof recent);
-        hand = 0;
     } else if (mode == MONITOR && !retain && disk.clusters <= SCAN_CLUSTERS - 2) {
         pages = foreground = 0;
         retain = 1;
@@ -76,7 +82,7 @@ static Word transfer(U32 a, Word *p, Word n, Word write)
 {
     if (io_error || absent || !card_range(a, n) ||
         n > sd_limit(write) || (n > BURST && p != slot(0) && p != slot(VERIFY_SECOND)) ||
-        !sd_transfer(a, p, n, write)) {
+        !(write && mode == CAPTURE ? stats_write(a, p, n) : sd_transfer(a, p, n, write))) {
         scan_release();
         io_error = 1;
         return 0;
@@ -136,7 +142,7 @@ const Word *media_fat(U32 a, Word *used, Word check)
         tag = next;
     }
     if (check && *tag != MATCHED) {
-        Word *mirror = slot(2) + 4096 + BURST_FAT * SECTOR;
+        Word *mirror = mirror_page();
         if (*used)
             return 0;
         *used = 1;
@@ -176,6 +182,8 @@ Word media_io(U32 a, Word *p, Word n, MediaOp op)
 {
     U32 off;
     Word i, write = op == WRITE_SECTORS;
+    if (write && exfat_mounted && !exfat_writes_enabled)
+        return 0;
     /* Bypass the metadata cache even for a one-sector header or SFV. */
     if (op == READ_FILE_DATA)
         return transfer(a, p, n, 0);
@@ -198,7 +206,7 @@ Word media_io(U32 a, Word *p, Word n, MediaOp op)
     }
     /* Keep recent directory and FSInfo pages too. Never satisfy a
      * physical identity check (MBR or volume boot sector) from RAM. */
-    if (wide && !write && n == 1 && a > boot && !absent && !io_error) {
+    if (buffered && !write && n == 1 && a > boot && !absent && !io_error) {
         for (i = 0; i < RECENT; ++i)
             if (recent[i] == a)
                 break;
@@ -216,11 +224,11 @@ Word media_io(U32 a, Word *p, Word n, MediaOp op)
     if (!transfer(a, p, n, write))
         return 0;
     if (write) {
-        if (!recording)
+        if (!recording && !exfat_mounted)
             scan_state = SCAN_PENDING;
-        if (wide)
+        if (buffered)
             for (i = 0; i < RECENT; ++i)
-                if (recent[i] - a < n)
+                if (recent[i] && recent[i] - a < n)
                     copy_words(recent_page(i),
                                p + (Word)(recent[i] - a) * SECTOR, SECTOR);
         if (a >= first_fat + span || a + n <= first_fat)
@@ -231,7 +239,7 @@ Word media_io(U32 a, Word *p, Word n, MediaOp op)
                 Word *dst = cached(off < fat_length ? off : off - fat_length, 1);
                 if (off < fat_length) {
                     Word hit = first_fat + off == foreground;
-                    if (recording)
+                    if (recording && !exfat_mounted)
                         scan_fat_write(off, hit ? single : dst, p);
                     if (hit)
                         copy_words(single, p, SECTOR);
@@ -242,6 +250,39 @@ Word media_io(U32 a, Word *p, Word n, MediaOp op)
             ++off;
             p += SECTOR;
         }
+    }
+    return 1;
+}
+
+/* The mirror comparison is synchronous and holds no pointer between
+ * calls. Reuse its staging space for streaming metadata without evicting
+ * the FAT line or the recent directory and bitmap sectors. */
+const Word *media_stream(U32 lba, Word *n, Word *fallback)
+{
+    Word *dst = buffered ? mirror_page() : fallback;
+    Word limit = buffered ? BURST_FAT : 1;
+    if (*n > limit)
+        *n = limit;
+    return *n && media_io(lba, dst, *n, READ_METADATA) ? dst : 0;
+}
+
+Word media_zero_directory(U32 lba, Word *fallback)
+{
+    Word *zeros = buffered ? mirror_page() : fallback;
+    Word left = disk.spc, n = buffered ? BURST_FAT : 1;
+    if (n > left)
+        n = left;
+    clear_words(zeros, n * SECTOR);
+    while (left) {
+        if (n > left)
+            n = left;
+        if (!media_io(lba, zeros, n, WRITE_SECTORS))
+            return 0;
+        left -= n;
+        lba += n;
+        progress();
+        if (cancelled)
+            return 0;
     }
     return 1;
 }

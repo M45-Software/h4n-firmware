@@ -61,6 +61,8 @@ void pump(void);
 Word prepare_audio(void);
 Word write_audio(File *file, const Word *p, Word words, U32 *crc);
 extern Word verify_pending, verify_tenths;
+extern U32 verify_eta; /* Seconds left in the current take, zero while measuring. */
+U32 verify_seconds_left(U32 done, U32 left, U32 ms);
 void verify_step(void);
 Word verify(Word id);
 Word verify_tables(void);
@@ -70,4 +72,5 @@ Word read_checksum(Word id, Word index, Word wv, U32 *expected);
 void crc_init(void);
 U32 crc_words(U32 crc, const Word *p, Word n);
 U32 combine(U32 crc, U32 other, U32 bytes);
+U32 combine_large(U32 crc, U32 other, U32 bytes, Word high);
 #endif

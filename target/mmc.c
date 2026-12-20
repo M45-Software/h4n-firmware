@@ -17,7 +17,7 @@ static U32 address(void)
 }
 static Word wait_status(Word flag, Word ms)
 {
-    Word start = ticks;
+    Word start = ticks, more = 0;
     U32 limit = 8000000UL;
     do {
         status |= ST0;
@@ -25,9 +25,11 @@ static Word wait_status(Word flag, Word ms)
             return 0;
         if (status & flag)
             return 1;
-        if (!(limit & 63)) {
+        /* One status and deadline check between ready Verify slices.
+         * Otherwise retain the normal service interval of 64 polls. */
+        if (more || !(limit & 63)) {
             if (flag == 1)
-                sd_service();
+                more = sd_service();
             else
                 service_audio();
         }

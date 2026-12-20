@@ -20,15 +20,17 @@ static void record_step(void)
 
 /* Called only from the foreground data wait. No path here may start
  * another bus transfer. Service DMA deadlines before speculative work. */
-void sd_service(void)
+Word sd_service(void)
 {
     service_audio();
     if (pending)
         record_step();
-    else if (verify_pending)
+    else if (verify_pending) {
         verify_step();
-    else if (mode == LISTEN && !fault)
+        return verify_pending;
+    } else if (mode == LISTEN && !fault)
         prepare_audio();
+    return 0;
 }
 
 /* WAV, WavPack batches and the final partial sector share this path.

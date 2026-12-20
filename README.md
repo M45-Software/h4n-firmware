@@ -1,4 +1,4 @@
-# M45 Firmware for Zoom H4n · 0.6.119
+# M45 Firmware for Zoom H4n
 
 Independent, [MIT-licensed](LICENSE) firmware developed by **M45 Software**. Zoom and H4n are trademarks or product names of Zoom Corporation. Zoom Corporation is unaffiliated with this project and does not sponsor or endorse it.
 
@@ -10,15 +10,15 @@ Record four channels in one WAV file, spot clipping from across the room and che
 
 **[Install guide](#install-to-internal-flash)** · [SD trial guide](#try-from-sd) · [Recorder manual](manual.md) · [Battery life and STAMINA](batteries.md) · [Join Discord](https://discord.gg/WQphbp59R9)
 
-**Download availability** — If [GitHub Releases](https://github.com/M45-Software/h4n-firmware/releases) is empty, no public release is available yet. The version above identifies the development build.
+**Download availability** — If [GitHub Releases](https://github.com/M45-Software/h4n-firmware/releases) is empty, no public release is available yet.
 
-## What you gain over Zoom 1.90
+## What you gain over stock firmware
 
 ### Start recording sooner
 
-With a 32 GB card in our original H4n, we waited **about 3 seconds after the Zoom logo appeared**, down from **about 45 seconds with Zoom 1.90**. Power-up, the bootloader and the opening animation took about four seconds on both. That puts the total wait from the power switch at **roughly 7 seconds versus 49 seconds** in this test.
+With a 32 GB card in our original H4n, we waited **about 3 seconds after the Zoom logo appeared**, down from **about 45 seconds with Zoom’s stock firmware**. Power-up, the bootloader and the opening animation took about four seconds on both. That puts the total wait from the power switch at **roughly 7 seconds versus 49 seconds** in this test.
 
-When you swap cards, M45 uses the saved free-space count if it’s valid. We tested a 32 GB card with that count marked unknown. **Checking Card took under 3 seconds.** We could start recording as soon as the home screen appeared, while the rest of the scan ran in the background.
+When you swap FAT32 cards, M45 uses the saved free-space count if it’s valid. We tested a 32 GB card with that count marked unknown. **Checking Card took under 3 seconds.** We could start recording as soon as the home screen appeared, while the rest of the scan ran in the background.
 
 | 32 GB card test | Elapsed time |
 | --- | ---: |
@@ -27,9 +27,9 @@ When you swap cards, M45 uses the saved free-space count if it’s valid. We tes
 | **Recount and scan combined** | **About 8 seconds** |
 | Quick FAT32 format (separate test) | About 2 seconds |
 
-We measured these card operations on an original H4n running test build 0.6.121 V27. Times vary by card.
+We measured these times on an original H4n running M45 firmware. Results vary by card.
 
-**Erase card** performs a quick FAT32 format. Back up the card first. Formatting deletes all partitions and files.
+**Erase card** lets you choose FAT32 or exFAT. Back up the card first. Formatting deletes all partitions and files.
 
 ### Record four channels in one file
 
@@ -41,6 +41,7 @@ Capture two external inputs and the built-in stereo mics at up to **96 kHz / 24-
 
 ### See what you're recording
 
+- **Start with one press of REC.** Recording starts immediately. Pressing REC again or tapping PLAY/PAUSE keeps the take rolling. Press STOP to finish.
 - **Four live meters** show each channel's peaks and clipping. Beside the meters you can see which inputs share gain, whether a jack is set to XLR or ¼″, and where phantom power is active.
 - **Set levels without losing sight of the meters.** A small pop-up shows the gain or volume as you adjust it. Set the two external gains separately or press both round input buttons together to link them.
 - **Pick up where you left off.** The recorder remembers your gains, playback volume, recording settings and selected folder across restarts and card changes. Mic power starts off each time.
@@ -52,13 +53,14 @@ Capture two external inputs and the built-in stereo mics at up to **96 kHz / 24-
 - **Know when time is running out.** See the take number, elapsed time and remaining card time at a glance. Choose a warning from 1 to 15 minutes. The backlight flashes when a recording crosses that limit.
 - **Lock the controls during a take.** Slide to **HOLD** to block accidental button presses and wheel turns. The meters and alerts stay active. If you try a control, a brief dialog shows how to unlock it.
 - **[Automatic recording checkpoints](manual.md#recording-checkpoints).** M45 updates the playable length of the take about every five seconds, or every 30 seconds in STAMINA. If power cuts out, you may still be able to play the take up to the last completed checkpoint.
-- **Check files before you pack up.** [Verify a take or a whole folder](manual.md#verify-and-copy-recordings) against saved checksums. A separate recording report flags gaps in the captured audio.
+- **Check files before you pack up.** [Verify a take or a whole folder](manual.md#verify-and-copy-recordings) against saved checksums. Verify estimates the time left for each take. A separate recording report flags gaps in the captured audio.
 
 ### Make space for longer sessions
 
 - **See the cost of each quality setting.** At 48 kHz / 24-bit, stereo WAV uses about **17.3 MB per minute**. Stereo **WV Lossy** uses **3.6 MB per minute**. The [Quality screen](manual.md#choose-recording-quality) updates as you turn the wheel.
-- **Experimental SDXC support.** We tested a **512 GB card** and the H4n recognized it. Larger cards up to **2 TB** may work, but we haven't tested them on hardware. [FAT32 is required](manual.md#cards-and-storage). The original bootloader still handles startup and updates.
-- **Reclaim unused space.** A background scan checks the card while you work. [Auto cleanup](manual.md#cards-and-storage) can free space left behind by interrupted writes once the recorder is stopped.
+- **Experimental SDXC support.** We tested a **512 GB card** and the H4n recognized it. Larger cards up to **2 TB** may work, but we haven't tested them on hardware. Use [FAT32 or exFAT for recordings](manual.md#cards-and-storage). SD boot and firmware updates require FAT32.
+- **Keep long WAV recordings together.** On exFAT, the recorder switches to RF64 for files larger than 4 GiB. If your editor needs smaller files, enable **Split at 4 GB**.
+- **Reclaim unused space.** A background scan checks FAT32 cards while you work. [Auto cleanup](manual.md#cards-and-storage) can free space left behind by interrupted writes once the recorder is stopped.
 - **Stretch a pair of AAs.** STAMINA slows the processor, switches off unused inputs and limits the lights. [Compare estimated recording times](batteries.md) for alkaline, rechargeable NiMH and disposable lithium batteries, with and without phantom power.
 
 ### Find and review takes
@@ -73,12 +75,12 @@ Capture two external inputs and the built-in stereo mics at up to **96 kHz / 24-
 
 Install **SYSTEM.BIN** once to start M45 firmware every time you turn on the original H4n. After the update finishes, you can remove the update card.
 
-**Installation replaces the installed firmware and clears custom settings.** Keep a verified backup of the recorder's flash memory and the original Zoom 1.90 update. If power fails during installation, the recorder may no longer start. Recovery after an interrupted update is untested.
+**Installation replaces the installed firmware and clears custom settings.** Keep a verified backup of the recorder's flash memory and the original Zoom update for your H4n. If power fails during installation, the recorder may no longer start. Recovery after an interrupted update is untested.
 
 1. Download **SYSTEM.BIN** from the latest release on [GitHub Releases](https://github.com/M45-Software/h4n-firmware/releases). Copy it to the top level of a reliable FAT32 card. Eject the card and insert it with the H4n off.
 2. Connect reliable power. Hold **PLAY/PAUSE** while powering on to open the [Zoom updater](https://zoomcorp.com/media/documents/H4n-manual.pdf#page=134).
-3. Confirm that the updater shows **1.9C** as the target version. Select **OK** and press the wheel. Leave the card and power connected until the update finishes.
-4. Start normally and check **Menu → Help** for **0.6.119 V27**. With Debug info enabled, the build ID is `F2622669`.
+3. Review the update prompt. If the target matches the release instructions, select **OK** and press the wheel. Leave the card and power connected until the update finishes.
+4. Start the recorder normally. You can check the installed firmware under **Menu → Help**.
 
 ## Try from SD
 
@@ -87,7 +89,7 @@ You'll need a spare **FAT32 SDHC card**. Zoom’s bootloader loads firmware and 
 1. Download **BOOT_DATA.BIN** from the latest release on [GitHub Releases](https://github.com/M45-Software/h4n-firmware/releases). Copy it to the top level of the card, outside any folder.
 2. Eject the card from your computer and insert it with the H4n off.
 3. Hold **MENU + REC** while powering on. Release the buttons once startup begins.
-4. Open **Menu → Help** and look for **0.6.119 V27**.
+4. Once the home screen appears, you can check the running firmware under **Menu → Help**.
 
 **To go back**, turn the H4n off and power on normally. The SD version runs from memory for one session. Changes to settings can still be saved inside the recorder.
 
@@ -103,12 +105,12 @@ Use Linux, GNU Make 4.3+, a C99 host compiler, coreutils and TI C5500 Code Gener
 make TI_CGT=/path/to/ti-cgt-c5500
 ```
 
-The default build uses the [V27 voice model](assets/v27.dat) and writes both images to `build/v27/`. Run `make check` with the same `TI_CGT` setting to compare them byte for byte with the downloads.
+The default build uses the [voice model](assets/v27.dat) and writes both images to `build/v27/`. Run `make check` with the same `TI_CGT` setting to compare them byte for byte with the downloads.
 
-For wheel-only folder editing, set `VOICE_MODEL=` on the make command line or leave out `assets/v27.dat`. This builds **0.6.119** in `build/manual/` with speech recognition and its menu prompts disabled.
+For wheel-only folder editing, set `VOICE_MODEL=` on the make command line or leave out `assets/v27.dat`. This writes the images to `build/manual/` with speech recognition and its menu prompts disabled.
 
 ## License
 
-The [MIT License](LICENSE) covers our source code, firmware, artwork, documentation, screenshots and [V27 voice model](assets/v27.dat). The model includes speaker-specific pronunciation templates for 38 symbols, classifier weights and lookup tables. It contains no audio recordings.
+The [MIT License](LICENSE) covers our source code, firmware, artwork, documentation, screenshots and [voice model](assets/v27.dat). The model includes speaker-specific pronunciation templates for 38 symbols, classifier weights and lookup tables. It contains no audio recordings.
 
 The Victoria Medium font and TI runtime retain their own terms. Include the [third-party notices](THIRD_PARTY_NOTICES.txt) and [license](LICENSE) when redistributing the firmware.

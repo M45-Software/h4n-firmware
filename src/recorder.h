@@ -5,7 +5,7 @@
 #include "types.h"
 enum { STANDARD_PCM, WV_LOSSLESS, WV_LOSSY };
 extern volatile Word backlight, checksums, debug_info, four_track, wavpack;
-extern volatile Word auto_cleanup, keep_pitch, battery_saver, link_inputs, clip_leds;
+extern volatile Word auto_cleanup, keep_pitch, battery_saver, link_inputs, clip_leds, force_split_4gb;
 enum { CLIP_OFF, CLIP_CHANNEL, CLIP_ALL, CLIP_COUNT };
 enum { JACK_AUTO, JACK_XLR, JACK_PHONE, JACK_COUNT };
 extern volatile Word jack_type[2];

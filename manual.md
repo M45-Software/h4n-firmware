@@ -2,17 +2,50 @@
 
 [Project overview](README.md) · [Install firmware](README.md#install-to-internal-flash) · [Try from SD](README.md#try-from-sd) · [Battery life](batteries.md)
 
-This guide covers M45 Software’s independent firmware for the **original Zoom H4n**. Open **Menu → Help** to check the version. The supplied build shows **0.6.119 V27**.
+This guide covers M45 Software’s independent firmware for the **original Zoom H4n**. Open **Menu → Help** to see which firmware is running.
 
-[Controls](#controls) · [Quality](#choose-recording-quality) · [Inputs](#inputs-and-microphone-power) · [Folders](#name-a-folder) · [Playback](#playback-and-take-details) · [Checkpoints](#recording-checkpoints) · [Verify](#verify-and-copy-recordings) · [Cards](#cards-and-storage) · [STAMINA](#stamina-mode) · [Troubleshooting](#troubleshooting)
+[First recording](#make-your-first-recording) · [Four channels](#record-four-channels) · [Controls](#controls) · [Quality](#choose-recording-quality) · [Inputs](#inputs-and-microphone-power) · [Folders](#name-a-folder) · [Playback](#playback-and-take-details) · [Checkpoints](#recording-checkpoints) · [Verify](#verify-and-copy-recordings) · [Cards](#cards-and-storage) · [STAMINA](#stamina-mode) · [Troubleshooting](#troubleshooting) · [Return to Zoom](#return-to-zoom-firmware)
 
 ## Make your first recording
 
-1. Start the recorder with a FAT32 card. For a simple stereo test, press **MIC** and speak toward the built-in mics.
+**How do I know I’m recording?** Look for **REC** at the top and **ELAPSED** counting up at the bottom. If you see **STOP** and **NEXT**, the meters can still move, but no audio is being saved.
+
+| STOP · Setting levels | REC · Recording |
+| --- | --- |
+| ![STOP with meters and NEXT 1](screenshots/stopped.png) | ![REC with TAKE 1 and five seconds elapsed](screenshots/rolling.png) |
+
+**Avoid stopping a take by accident.** M45 skips standby. Press **REC** once to start and **STOP** to finish. A double press of REC or a stray tap on PLAY/PAUSE keeps the same take rolling. If you might bump STOP, slide the switch to [HOLD](#controls) after recording starts.
+
+1. Start with a [recording card](#cards-and-storage) in the recorder. For a stereo test, check that **Tracks** is **2** in [Quality](#choose-recording-quality). Return home, press **MIC** and speak toward the built-in mics.
 2. Watch the meters. Adjust **REC LEVEL** until loud sounds stay below 0 dB. Press the wheel to clear old clip marks.
-3. Press **REC** once. Check for the blinking recording symbol and advancing **ELAPSED** time. Moving meters alone mean the recorder hears sound.
+3. Press **REC** once. Watch **NEXT** change to **TAKE** and check that **ELAPSED** advances.
 4. Press **STOP** and wait for **Take saved** before removing the card or switching off.
 5. Press **PLAY** to hear the latest numbered take. Use **VOL** to adjust playback volume.
+
+### If you’re used to Zoom firmware
+
+| Control or indicator | [Zoom firmware](https://zoomcorp.com/media/documents/H4n-manual.pdf#page=22) in stereo | M45 |
+| --- | --- | --- |
+| First REC press from STOP | Enters standby | Starts recording |
+| Blinking REC light | Standby or paused | Recording |
+| PLAY/PAUSE while recording | Pauses the take | Recording continues |
+| REC while recording a WAV | Adds a mark | Recording continues without a mark |
+
+M45 also leaves out Zoom’s MP3 recording, multitrack overdubbing, effects and USB audio interface. If you rely on these, [try M45 from SD](README.md#try-from-sd) and keep Zoom installed.
+
+## Record four channels
+
+Capture two external sources and the stereo mics together. [Zoom’s 4CH mode](https://zoomcorp.com/media/documents/H4n-manual.pdf#page=138) saves two stereo files at up to 48 kHz. M45 stores all four channels in each WAV part at up to 96 kHz / 24-bit.
+
+1. Switch [STAMINA](#stamina-mode) off before startup. Connect your external sources to inputs 1 and 2. Check [microphone power](#inputs-and-microphone-power) if needed.
+2. While stopped, press **4 · WAV/MP3**. Press the wheel to edit each row, turn to change the value and press again to keep it. Set **Tracks** to **4**, **Sample rate** to **96 kHz** and **Bit depth** to **24 bit**. “4CH WAV only” means four channels always use WAV.
+3. Check the estimate at the top. These settings use about **69.1 MB/min**. Press **STOP** to return home.
+4. Press the round **INPUT 1**, **INPUT 2** or **MIC** button, then use **REC LEVEL**. To link the external gains, press both round input buttons together. Both adopt the lower setting. Look for the bracket and recheck the levels.
+5. Press **REC** once. Check all four meters and the advancing timer. Press **STOP**, wait for **Take saved**, then [verify the take](#verify-and-copy-recordings).
+
+![Four tracks at 96 kHz and 24 bits with the storage estimate](screenshots/quality-96.png)
+
+**In your editor**, channels 1 and 2 are the external inputs. Channels 3 and 4 are mic left and right. **On the recorder**, stereo playback averages 1 and 3 on the left and 2 and 4 on the right. The file keeps all four channels separate.
 
 ## Controls
 
@@ -89,7 +122,11 @@ Press **FOLDER** or open **Menu → Folder**. A checkmark identifies the current
 
 ## Playback and take details
 
-Press **FILE**, highlight a take and press **PLAY** to listen. Press the wheel instead to see its filename, folder, duration, size, recording quality, number of parts and checksum status.
+Press **2 · FILE** to browse numbered M45 takes in the selected folder. Zoom’s original recording folders won’t appear here. Highlight a take and press **PLAY** to listen. Press the wheel instead to see its filename, folder, duration, size, recording quality, number of parts and checksum status.
+
+While playing or paused, **CARD LEFT** estimates how much more you can record on the card. **ELAPSED** shows your position in the take. Open the take’s details for its full length.
+
+Press **3 · SPEED** while playing or paused to change WAV playback speed. If you see **Press PLAY first**, start playback and try again. WavPack plays at normal speed, but you can still seek through the take.
 
 | During playback or pause | Action |
 | --- | --- |
@@ -114,26 +151,36 @@ For a complete take, press **STOP** and wait for **Take saved** before switching
 
 ## Verify and copy recordings
 
+**To check one take**, press **2 · FILE**, highlight it and press the wheel for details. Press the wheel again to check the file. **Verified** means the file matches its saved checksum. On this screen **REC** opens a delete confirmation. Press **MENU** to cancel it.
+
+For example, copy `H4NTAKES/T0001.WAV` and `H4NTAKES/T0001.SFV` together. If you chose another folder, look there instead.
+
 **Settings → Record + playback → Include checksums** is on by default in normal mode. Each saved part gets a matching `.sfv` file. Copy those files alongside the audio. Keep every part of a long take together, including files such as `T0001.WAV` and `T0001_1.WAV`.
 
 ![Checking take two of six in a folder](screenshots/verify.png)
 
-1. Open **Menu → Verify take**. The newest take is selected. Turn up one step for **Verify all** in the current folder.
-2. Press the wheel to start. The document fills from the top as the recorder checks the current take. With **Verify all**, the heading shows which take is being checked and the percentage restarts for each take. **STOP** or **MENU** cancels.
-3. After a folder check, choose **VIEW** to see individual results. You can also press the wheel on a take's details screen to check it.
+### Check the whole folder
 
-**Unchecked** means the checksum is present but hasn't been checked. Verification compares the stored file with its saved checksum. It cannot detect sound that never reached the file. If you see **Take saved WITH GAP**, keep the accompanying text report and listen to the take even if verification passes.
+1. Open **Menu → Verify take**. The newest take is selected. Turn up one step for **Verify all** in the current folder.
+2. Press the wheel to start. The document fills from the top as the recorder checks the current take. After about a second, an estimate of the time left appears. Short checks may finish sooner. With **Verify all**, the heading shows your place in the folder. The percentage and time left cover the current take, including all its parts, and reset for each take. **STOP** or **MENU** cancels.
+3. After a folder check, choose **VIEW** to see individual results.
+
+**Ready to check** means the take has a saved checksum. Select **CHECK** in the take’s details to verify it. Verification compares the stored file with its saved checksum. It cannot detect sound that never reached the file. If you see **Take saved WITH GAP**, keep the accompanying text report and listen to the take even if verification passes.
 
 ## Cards and storage
 
-Use **FAT32**. FAT16 and exFAT are unsupported. A smaller FAT32 card or partition loads firmware faster.
+**SD trial and firmware update.** Use a FAT32 SDHC card. A smaller card or partition loads firmware faster.
+
+**Recording and playback.** Use FAT32 or exFAT. We tested recording, playback, verification and speed tests on a 64 GB exFAT card. FAT16 is unsupported. If you started M45 from SD, wait for the home screen before swapping in an exFAT card. Only swap cards while stopped, after saves and other card operations finish. Wait for the home screen again before pressing REC.
+
+**Long recordings.** FAT32 splits long takes into parts. On exFAT, M45 uses RF64 for WAV files larger than 4 GiB. If your editor can’t open RF64, turn on **Settings → Record + playback → Split at 4 GB** before recording. Leave the hidden recovery file `H4NLOG.DAT` on the exFAT card.
 
 **SDXC support is experimental.** We tested a **512 GB card** and the H4n recognized it. The firmware can theoretically address cards up to **2 TB**. We haven't tested cards larger than 512 GB on hardware. Zoom's bootloader handles SD startup and firmware updates separately.
 
 - **Checking card** shows moving dots while the recorder detects the card. If it needs to count free space, the card capacity appears above the icon. The icon fills from the top and the percentage shows how much it has checked. You can record once Home appears, even if the background scan is still running.
 - **Menu → Card → Speed test** needs 16 MB free. Press the wheel to start. The recorder writes a temporary file, then reads it back. The card icon fills once for **Writing** and again for **Reading**. The results show the average speed and longest transfer time for each direction.
-- **Auto cleanup** under **Settings → Record + playback** is on by default. A spinning half-circle means the recorder is checking free space. It can reclaim space left behind by interrupted writes when stopped.
-- **Menu → Card → Erase card** deletes all partitions and files, including any boot files, then creates a FAT32 volume. Back up the whole card first. Follow both confirmation screens only if you intend to erase everything.
+- **Auto cleanup** under **Settings → Record + playback** applies to FAT32 only and is on by default. A spinning half-circle means the recorder is checking free space. It can reclaim space left behind by interrupted writes when stopped.
+- **Menu → Card → Erase card** deletes all partitions and files, including any boot files, then creates one FAT32 or exFAT volume. Choose FAT32 for an SD trial or firmware update. Back up the whole card first. Follow both confirmation screens only if you intend to erase everything.
 
 ## STAMINA mode
 
@@ -147,12 +194,20 @@ STAMINA uses 44.1 kHz / 16-bit stereo WAV for recording and playback. The REC li
 
 | What you see | What to do |
 | --- | --- |
-| **NO CARD** | Insert a FAT32 card. The meters can still move without a card. |
+| **NO CARD** | Insert a FAT32 or exFAT recording card. The meters can still move without a card. |
 | **Unsupported format** | Check the card's format on a computer. Back up the files before considering erasure. |
 | **Cannot read card** | Press **STOP** to retry. If the error returns, try a known working card. |
 | **CARD FULL** | The recorder tries to save what it has written. Press **STOP** to dismiss the warning and check the take. |
 | **Cannot verify** | Check for a matching SFV file. STAMINA and normal recordings made with checksums off won't have one. |
 | **CHECK FAILED** | Keep the original audio and checksum together. Make a separate copy before investigating. |
 | **Settings NOT SAVED** | Check **Menu → Help**. Enable **Settings → Display → Debug info** and note the settings status, codes and build ID. Settings are stored inside the H4n. |
+
+## Return to Zoom firmware
+
+**After an SD trial**, press STOP and wait for any save to finish. Turn the recorder off, remove the trial card and start normally without holding any buttons. The installed firmware starts again. M45 can save its own settings internally during a trial.
+
+**After installation**, removing the card leaves M45 installed. Before installing, keep a verified copy of your recorder’s flash memory and download the firmware for the **original H4n** from [Zoom support](https://zoomcorp.com/en/us/handheld-recorders/handheld-recorders/h4n/h4n-support/). Copying your recordings or downloading an updater does not back up the recorder’s flash. If you need a guaranteed way back, use the SD trial.
+
+To reinstall Zoom firmware on a working recorder, follow [Zoom’s update instructions](https://zoomcorp.com/media/documents/H4n-manual.pdf#page=134) with **Zoom’s SYSTEM.BIN** on a separate FAT32 card. Hold **PLAY/PAUSE** while powering on. Check the target against Zoom’s download before confirming. If the updater rejects the file or shows an unexpected target, stop. Keep power connected and the card inserted throughout any update. Recovery after an interrupted update is untested.
 
 [Back to the project overview](README.md)

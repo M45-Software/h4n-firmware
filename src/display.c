@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #include <string.h>
 #include "ui.h"
+#include "exfat.h"
 #include "wv.h"
+
 #include "preferences.h"
 #include "artwork.h"
 #include "revision.h"
@@ -392,11 +394,11 @@ static void menu(void)
             actions(nav.items[nav.index].setting ? "SET" : "OPEN");
     }
 }
-static void speed_label(Word y, Word tenths, Word per_minute)
+static void speed_label(Word y, Word end, Word tenths, Word per_minute)
 {
     char speed[] = "00.0 MB/min";
     if (!per_minute && tenths > 999) {
-        right(y, RIGHT, ">99.9 MB/s", NORMAL);
+        right(y, end, ">99 MB/s", NORMAL);
         return;
     }
     speed[0] += tenths / 100;
@@ -406,7 +408,7 @@ static void speed_label(Word y, Word tenths, Word per_minute)
         speed[8] = 's';
         speed[9] = 0;
     }
-    right(y, RIGHT, speed + (tenths < 100), NORMAL);
+    right(y, end, speed + (tenths < 100), NORMAL);
 }
 
 static void formats(void)
@@ -416,7 +418,7 @@ static void formats(void)
     /* Tenths of a decimal MB per minute, rounded once from bytes/s. */
     Word tenths = (Word)divide(bytes * 60 + 50000UL, 100000UL);
     label(1, LEFT, title_quality, BOLD);
-    speed_label(1, tenths, 1);
+    speed_label(1, RIGHT, tenths, 1);
     label(LIST_Y, 6, "Sample rate", NORMAL);
     right(LIST_Y, RIGHT - 2, choice < 2 ? "44 kHz" : choice < 4 ? "48 kHz" : "96 kHz", NORMAL);
     label(LIST_Y + PITCH, 6, "Bit depth", NORMAL);
@@ -426,7 +428,7 @@ static void formats(void)
     right(LIST_Y + 2 * PITCH, RIGHT - 2, choice_four ? "4" : "2", NORMAL);
     if (choice_four) {
         /* Dither only the margins. Leave a clear pixel around the text. */
-        const char *note = "4CH Lossless only";
+        const char *note = "4CH WAV only";
         Word x, start = (128 - span(note, NORMAL)) / 2;
         label(LIST_Y + 3 * PITCH, start, note, NORMAL);
         for (x = LEFT; x + 1 < start; x += 2) {
@@ -455,15 +457,26 @@ static U32 capacity_gb(void)
 static void card_page(void)
 {
     Word x;
+    if (page == REVIEW_PAGE) {
+        title("Erase card");
+        label(17, 6, "FAT32", NORMAL);
+        label(27, 6, "exFAT", NORMAL);
+        label(recommend_exfat() ? 27 : 17, 54, "Suggested", SMALL);
+        highlight(cursor ? 26 : 16, LEFT, 9);
+        card_action(38, CAP_REC, "CONTINUE");
+        card_action(51, CAP_MENU, "CANCEL");
+        return;
+    }
     if (page == CONFIRM_PAGE) {
         title("DELETE ALL?");
-        label(20, LEFT, "CANNOT BE UNDONE!", BOLD);
+        label(16, LEFT, cursor ? "Format as exFAT" : "Format as FAT32", NORMAL);
+        label(25, LEFT, "CANNOT BE UNDONE!", BOLD);
     } else {
         Word compact = page == SD_PAGE && !unsupported;
         Word row = compact ? 0 : 2;
         title(page == SD_PAGE ? title_card : "DELETE ALL FILES");
         if (compact)
-            right(2, RIGHT, "FAT32", NORMAL);
+            right(2, RIGHT, exfat_mounted ? "exFAT" : "FAT32", NORMAL);
         /* Round the physical size to decimal GB without overflowing at 2 TiB. */
         x = number(row, compact ? 43 : LEFT, capacity_gb(), 1, 0);
         text(row, x + 3, "GB");
@@ -499,6 +512,8 @@ static void card_page(void)
             }
             if (page != SD_PAGE)
                 number(3, label(24, LEFT, "Folder files: ", NORMAL), disk.files, 1, 0);
+            else if (exfat_mounted)
+                text(3, LEFT, "Ready");
             else if (!auto_cleanup)
                 text(3, LEFT, "Cleanup off");
             else if (scan_state == SCAN_DONE && !freed_clusters)
@@ -698,7 +713,7 @@ static void remaining(void)
     if (urgent && mode == CAPTURE && time_alert_armed && !level_overlay)
         screen_light = visible;
     if (!urgent || visible)
-        label(49, LEFT, "REMAINING", SMALL);
+        label(49, LEFT, mode == LISTEN || mode == PAUSED ? "CARD LEFT" : "REMAINING", SMALL);
     if (space == MAX32 || (idle_scan && !space)) {
         const H4nGlyph *dash = original_glyph('-', 0);
         packed_pixels(7, LEFT, dash->columns, 5);
@@ -794,6 +809,10 @@ static void level_dialog(void)
     Word i, x, steps, active, pitch;
     const char *name, *value;
     char digits[3];
+    if (level_overlay == LEVEL_PLAY_FIRST || level_overlay == LEVEL_FIXED_SPEED) {
+        center(y + 10, level_overlay == LEVEL_PLAY_FIRST ? "Press PLAY first" : "WV Lossy: 1x only", BOLD);
+        return;
+    }
     if (level_overlay == LEVEL_INPUT_ERROR) {
         label(y + 10, 12, "Input error", BOLD);
         return;
@@ -1048,7 +1067,7 @@ static void notice(void)
     }
     if (message == NOTICE_UNSUPPORTED_FORMAT) {
         title(message);
-        center(16, "FAT32 required", BOLD);
+        center(16, "FAT32 or exFAT", BOLD);
         center(28, "Back up all files first", NORMAL);
         center(39, "Menu>Card>Erase card", NORMAL);
         return;
@@ -1076,7 +1095,7 @@ static void notice(void)
         for (i = 0; i < 2; ++i) {
             Word row = 2 + 2 * i;
             label(row * 8, LEFT, i ? "Read" : "Write", BOLD);
-            speed_label(row * 8, card_rate[i].tenths, 0);
+            speed_label(row * 8, RIGHT, card_rate[i].tenths, 0);
             text(row + 1, number(row + 1, text(row + 1, LEFT, "Slowest  "), card_rate[i].slowest, 1, 0), " ms");
         }
         return;
@@ -1107,7 +1126,7 @@ static void notice(void)
     else if (!debug_info && message == NOTICE_PLAY_UNDERRUN)
         center(43, "Try another card", NORMAL);
     else if (debug_info && message == NOTICE_CRC_MATCH && verify_tenths)
-        speed_label(43, verify_tenths, 0);
+        speed_label(43, RIGHT, verify_tenths, 0);
     else if (debug_info) {
         const char *detail = diagnostic();
         if (detail)
@@ -1178,7 +1197,7 @@ static void batch_heading(void)
 static void progress_icon(Word origin, Word pct, Word document)
 {
     Word top = document ? 21 : 31;
-    Word height = document ? 40 : 31;
+    Word height = document ? (debug_info ? 30 : 40) : 31;
     Word width = document ? 34 : 28;
     Word corner = document ? 10 : 7;
     Word fold = origin + width - 1 - corner;
@@ -1207,6 +1226,26 @@ static void progress_icon(Word origin, Word pct, Word document)
                 column(row, x, 1);
         }
     }
+}
+static void time_left(U32 seconds)
+{
+    char field[] = "000m 00s left";
+    const char *s;
+    if (seconds >= 3600000UL)
+        s = "Over 999h left";
+    else {
+        U32 minutes;
+        if (seconds >= 3600) {
+            seconds = divide(seconds, 60);
+            field[3] = 'h';
+            field[7] = 'm';
+        }
+        minutes = divide(seconds, 60);
+        s = decimal_field(field + 5, 2, (Word)(seconds - minutes * 60));
+        if (minutes)
+            s = decimal_field(field, 3, (Word)minutes);
+    }
+    label(42, 85 - span(s, NORMAL) / 2, s, NORMAL);
 }
 /* A null job is the mount check. Leave space below the digits for
  * operation-specific guidance on Erase, Verify and both speed passes. */
@@ -1242,10 +1281,11 @@ static void card_progress(const char *job)
     if (job == formatting)
         power_reminder(85);
     else {
-        Word speed = document && debug_info && verify_tenths && pct;
-        if (speed)
-            speed_label(42, verify_tenths, 0);
-        hint_at(speed ? FOOT_Y : 46, 85 - hint_width(CAP_STOP, "CANCEL") / 2, CAP_STOP, "CANCEL");
+        if (document && debug_info && verify_tenths)
+            speed_label(54, 53, verify_tenths, 0);
+        if (document && verify_eta)
+            time_left(verify_eta);
+        hint_at(document ? FOOT_Y : 46, 85 - hint_width(CAP_STOP, "CANCEL") / 2, CAP_STOP, "CANCEL");
     }
 }
 static void busy_page(void)
@@ -1338,10 +1378,13 @@ static void take_info(void)
     label(24, x, format_name(details.fmt), NORMAL);
     if (details.parts > 1)
         text(3, number(3, 78, details.parts, 1, 0), " parts");
-    label(38, LEFT, "Checksum", NORMAL);
-    right(38, RIGHT, details.checksum == VERIFIED ? "Verified" :
-                    details.checksum == NO_CRC ? "Missing" :
-                    details.checksum == GOOD ? "Unchecked" : "Failed", NORMAL);
+    if (details.checksum == GOOD)
+        center(38, "Ready to check", NORMAL);
+    else {
+        label(38, LEFT, "Checksum", NORMAL);
+        right(38, RIGHT, details.checksum == VERIFIED ? "Verified" :
+                        details.checksum == NO_CRC ? "Missing" : "Failed", NORMAL);
+    }
     hint_at(FOOT_Y, LEFT, CAP_WHEEL, "CHECK");
     right_hint(FOOT_Y, CAP_REC, "DELETE");
 }

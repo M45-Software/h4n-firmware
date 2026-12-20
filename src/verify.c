@@ -5,6 +5,7 @@
  * Verify owns 0..1 and 67..68. Each pair is contiguous in SDRAM.
  * Only a fully completed transfer becomes eligible for CRC work. */
 Word verify_pending, verify_tenths;
+U32 verify_eta;
 static Word bank, offset;
 static U32 digest;
 
@@ -42,13 +43,30 @@ static void speed(U32 done, U32 ms)
     }
 }
 
-Word verify(Word id)
+/* Count sectors instead of using the rounded percent or displayed MB/s.
+ * Scale both operands for long RF64 takes before converting to seconds.
+ * Round the time up so an unfinished check never reads zero seconds. */
+U32 verify_seconds_left(U32 done, U32 left, U32 ms)
+{
+    U32 per_second;
+    if (!left || !done || ms < 1000)
+        return 0;
+    while (done > MAX32 / 1000) {
+        done >>= 1;
+        ms >>= 1;
+    }
+    if (!ms)
+        return 0;
+    per_second = divide(done * 1000, ms);
+    return per_second ? 1 + divide(left - 1, per_second) : 0;
+}
+
+static Word check_take(Word id)
 {
     Word i, n, err, last;
     U32 expected, size, total, done = 0, ms = 0, next = 500;
     char s[12];
     Reader r;
-    cancelled = verify_pending = verify_tenths = 0;
     if (mode > MONITOR || !memory_ok())
         return MEMORY_FAIL;
     total = take_sectors(id);
@@ -75,10 +93,8 @@ Word verify(Word id)
             Word now;
             n = r.remaining > VERIFY_SECTORS ? VERIFY_SECTORS : (Word)r.remaining;
             n = read_run(&r, slot(target), n);
-            if (!n) {
-                verify_pending = 0;
+            if (!n)
                 return SD_FAIL;
-            }
             /* Short runs and instant host reads can leave work pending. */
             drain();
             bank = target;
@@ -96,13 +112,13 @@ Word verify(Word id)
             last = now;
             if (ms >= next || (!r.remaining && !total)) {
                 speed(done, ms);
+                /* total already excludes this part, including its unread tail. */
+                verify_eta = verify_seconds_left(done, total + r.remaining, ms);
                 next = ms + 500;
             }
             progress_advance(n);
-            if (cancelled) {
-                verify_pending = 0;
+            if (cancelled)
                 return CANCELLED;
-            }
         }
         if (expected != digest)
             return CRC_FAIL;
@@ -111,4 +127,14 @@ Word verify(Word id)
         return BAD_WAV;
     progress_percent = 100;
     return GOOD;
+}
+
+Word verify(Word id)
+{
+    Word result;
+    cancelled = verify_pending = verify_tenths = 0;
+    result = check_take(id);
+    verify_pending = 0;
+    verify_eta = 0;
+    return result;
 }

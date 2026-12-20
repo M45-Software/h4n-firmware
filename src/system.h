@@ -3,7 +3,7 @@
 #define H4N_SYSTEM_H
 #include "recorder.h"
 #include "hal.h"
-#define BASE_VERSION "0.6.119"
+#define BASE_VERSION "0.6.131"
 #ifdef WITH_SPEECH
 #define VERSION BASE_VERSION " V27"
 #else

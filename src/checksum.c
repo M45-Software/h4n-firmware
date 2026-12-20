@@ -80,7 +80,7 @@ Word read_checksum(Word id, Word index, Word wv, U32 *expected)
     name_take(name, id, index, "SFV");
     if (!read_open(&r, name))
         return cancelled ? CANCELLED : io_error ? SD_FAIL : NO_CRC;
-    if (!r.file.size || r.file.size > 23)
+    if (r.file.size_high || !r.file.size || r.file.size > 23)
         return CRC_FAIL;
     if (!read_data(&r, block, 1))
         return SD_FAIL;
