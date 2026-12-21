@@ -10,7 +10,7 @@ Record four channels in one WAV file, spot clipping from across the room and che
 
 **[Install guide](#install-to-internal-flash)** · [SD trial guide](#try-from-sd) · [Recorder manual](manual.md) · [Battery life and STAMINA](batteries.md) · [Join Discord](https://discord.gg/WQphbp59R9)
 
-**Download availability** — If [GitHub Releases](https://github.com/M45-Software/h4n-firmware/releases) is empty, no public release is available yet.
+**[Download the latest release](https://github.com/M45-Software/h4n-firmware/releases/latest)**. Choose `SYSTEM.BIN` to install the firmware or `BOOT_DATA.BIN` to try it from SD.
 
 ## What you gain over stock firmware
 
@@ -99,13 +99,17 @@ You'll need a spare **FAT32 SDHC card**. Zoom’s bootloader loads firmware and 
 
 ## Build
 
+We build both firmware images locally and upload them manually to [GitHub Releases](https://github.com/M45-Software/h4n-firmware/releases). Our build uses TI’s C5500 compiler and linker, which TI distributes separately under its own license. We don’t bundle those tools or run firmware builds in GitHub Actions.
+
+To build from source, obtain the Linux tools from [TI’s C55x compiler archive](https://software-dl.ti.com/codegen/non-esd/downloads/download_archive.htm#C5500).
+
 Use Linux, GNU Make 4.3+, a C99 host compiler, coreutils and TI C5500 Code Generation Tools 4.4.1 with 32-bit executable support. Set `TI_CGT` to the directory containing `bin/cl55` and `lib/rts55x.lib`.
 
 ```sh
 make TI_CGT=/path/to/ti-cgt-c5500
 ```
 
-The default build uses the [voice model](assets/v27.dat) and writes both images to `build/v27/`. Run `make check` with the same `TI_CGT` setting to compare them byte for byte with the downloads.
+The default build uses the [voice model](assets/v27.dat) and writes both images to `build/v27/`. To verify a specific release, check out its Git tag and run `make check` with the same `TI_CGT` setting. This compares both rebuilt images byte for byte with the copies in that tag.
 
 For wheel-only folder editing, set `VOICE_MODEL=` on the make command line or leave out `assets/v27.dat`. This writes the images to `build/manual/` with speech recognition and its menu prompts disabled.
 
